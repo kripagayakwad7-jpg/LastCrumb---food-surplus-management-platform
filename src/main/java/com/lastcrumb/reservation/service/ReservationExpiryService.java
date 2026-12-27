@@ -9,6 +9,8 @@ import com.lastcrumb.reservation.repository.ReservationRepository.ExpiredCandida
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -20,6 +22,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Service
 public class ReservationExpiryService {
+
+    private static final Logger log = LoggerFactory.getLogger(ReservationExpiryService.class);
 
     private final ReservationRepository reservationRepository;
     private final FoodListingRepository foodListingRepository;
@@ -60,20 +64,36 @@ public class ReservationExpiryService {
         int expiredCount = 0;
 
         for (ExpiredCandidate candidate : candidates) {
-            Boolean blockedForNoShow = transactionTemplate.execute(status -> expireSingle(candidate, now));
+            Boolean blockedForNoShow;
+            try {
+                blockedForNoShow = transactionTemplate.execute(status -> expireSingle(candidate, now));
+            } catch (Exception ex) {
+                // One bad record must never stop the rest of the expiry batch.
+                log.error("Failed to expire reservation id={}", candidate.id(), ex);
+                continue;
+            }
+
             if (blockedForNoShow != null) {
                 expiredCount++;
-                // Notify outside the DB transaction so external providers never hold locks.
-                String msg = blockedForNoShow
-                        ? String.format(
-                                "Your reservation expired. Because you missed %d pickups in %d days, "
-                                        + "new reservations are paused for %d days.",
-                                noShowThreshold, noShowWindowDays, noShowBlockDays)
-                        : "Your reservation expired because the pickup deadline passed.";
-                notifier.send(candidate.customerId(), msg);
+                notifySafely(candidate.customerId(), blockedForNoShow);
             }
         }
         return expiredCount;
+    }
+
+    private void notifySafely(Long customerId, boolean blockedForNoShow) {
+        // Notify outside the DB transaction so external providers never hold locks or break the batch.
+        String msg = blockedForNoShow
+                ? String.format(
+                        "Your reservation expired. Because you missed %d pickups in %d days, "
+                                + "new reservations are paused for %d days.",
+                        noShowThreshold, noShowWindowDays, noShowBlockDays)
+                : "Your reservation expired because the pickup deadline passed.";
+        try {
+            notifier.send(customerId, msg);
+        } catch (Exception ex) {
+            log.warn("Failed to send expiry notification to userId={}", customerId, ex);
+        }
     }
 
     /**

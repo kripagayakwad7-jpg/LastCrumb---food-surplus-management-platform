@@ -15,7 +15,17 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
     record ExpiredCandidate(Long id, Long customerId, Long listingId, int qty) {
     }
 
-    Optional<Reservation> findByCustomerIdAndIdempotencyKey(Long customerId, String idempotencyKey);
+    @Query("""
+            SELECT r
+            FROM Reservation r
+            JOIN FETCH r.listing l
+            JOIN FETCH l.restaurant
+            WHERE r.customer.id = :customerId
+              AND r.idempotencyKey = :idempotencyKey
+            """)
+    Optional<Reservation> findByCustomerIdAndIdempotencyKeyWithDetails(
+            @Param("customerId") Long customerId,
+            @Param("idempotencyKey") String idempotencyKey);
 
     @Query("""
             SELECT r

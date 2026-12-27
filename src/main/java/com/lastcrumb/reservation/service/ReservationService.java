@@ -1,12 +1,14 @@
 package com.lastcrumb.reservation.service;
 
 import com.lastcrumb.auth.entity.User;
+import com.lastcrumb.auth.entity.UserRole;
 import com.lastcrumb.auth.repository.UserRepository;
 import com.lastcrumb.common.exception.ConflictException;
 import com.lastcrumb.common.exception.ForbiddenOperationException;
 import com.lastcrumb.common.exception.ResourceNotFoundException;
 import com.lastcrumb.listing.entity.FoodListing;
 import com.lastcrumb.listing.repository.FoodListingRepository;
+import com.lastcrumb.reservation.dto.ReservationResponse;
 import com.lastcrumb.reservation.entity.PaymentMethod;
 import com.lastcrumb.reservation.entity.Reservation;
 import com.lastcrumb.reservation.repository.ReservationRepository;
@@ -15,7 +17,9 @@ import java.time.Instant;
 import java.util.Optional;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Handles customer reservations, cancellations, and restaurant QR pickup verification.
@@ -28,23 +32,33 @@ public class ReservationService {
     private final FoodListingRepository foodListingRepository;
     private final UserRepository userRepository;
     private final QrTokenGenerator qrTokenGenerator;
+    private final TransactionTemplate writeTx;
+    private final TransactionTemplate readTx;
 
     public ReservationService(
             ReservationRepository reservationRepository,
             FoodListingRepository foodListingRepository,
             UserRepository userRepository,
-            QrTokenGenerator qrTokenGenerator) {
+            QrTokenGenerator qrTokenGenerator,
+            PlatformTransactionManager transactionManager) {
         this.reservationRepository = reservationRepository;
         this.foodListingRepository = foodListingRepository;
         this.userRepository = userRepository;
         this.qrTokenGenerator = qrTokenGenerator;
+        this.writeTx = new TransactionTemplate(transactionManager);
+        this.readTx = new TransactionTemplate(transactionManager);
+        this.readTx.setReadOnly(true);
     }
 
     /**
      * Critical v1 flow. Always pass {@code customerId} from the verified JWT, never from the body.
+     *
+     * <p>Runs the stock decrement + reservation insert in a single transaction. If a concurrent
+     * request with the same idempotency key wins the race, catches the constraint failure outside
+     * the rolled-back transaction and returns the winning reservation in a fresh read transaction.
      */
-    @Transactional
-    public Reservation createReservation(Long customerId, Long listingId, int qty, String idempotencyKey) {
+    public ReservationResponse createReservation(
+            Long customerId, Long listingId, int qty, String idempotencyKey) {
         if (qty <= 0) {
             throw new IllegalArgumentException("Quantity must be positive");
         }
@@ -52,15 +66,35 @@ public class ReservationService {
             throw new IllegalArgumentException("Idempotency key is required");
         }
 
-        Optional<Reservation> existing =
-                reservationRepository.findByCustomerIdAndIdempotencyKey(customerId, idempotencyKey);
+        try {
+            return writeTx.execute(
+                    status -> createReservationInTransaction(customerId, listingId, qty, idempotencyKey));
+        } catch (DataIntegrityViolationException ex) {
+            Optional<ReservationResponse> retryWinner = readTx.execute(status ->
+                    reservationRepository
+                            .findByCustomerIdAndIdempotencyKeyWithDetails(customerId, idempotencyKey)
+                            .map(ReservationResponse::from));
+            if (retryWinner != null && retryWinner.isPresent()) {
+                return retryWinner.get();
+            }
+            throw new ConflictException("Customer already has an active reservation");
+        }
+    }
+
+    private ReservationResponse createReservationInTransaction(
+            Long customerId, Long listingId, int qty, String idempotencyKey) {
+        Optional<Reservation> existing = reservationRepository
+                .findByCustomerIdAndIdempotencyKeyWithDetails(customerId, idempotencyKey);
         if (existing.isPresent()) {
-            return existing.get();
+            return ReservationResponse.from(existing.get());
         }
 
         Instant now = Instant.now();
         User customer = userRepository.findById(customerId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        if (customer.getRole() != UserRole.CUSTOMER) {
+            throw new ForbiddenOperationException("Only customer accounts can reserve food");
+        }
         if (!customer.isEligibleToReserve(now)) {
             throw new ForbiddenOperationException("Account is blocked or deleted");
         }
@@ -71,13 +105,19 @@ public class ReservationService {
             throw new ConflictException("Restaurant is not approved");
         }
 
+        // Snapshot scalar/display fields before the @Modifying query clears the persistence context.
+        String listingTitle = listing.getTitle();
+        Long restaurantId = listing.getRestaurant().getId();
+        String restaurantName = listing.getRestaurant().getName();
+        var unitPrice = listing.getPrice();
+        Instant pickupDeadline = listing.getPickupDeadline();
+
         // Atomic stock update prevents overselling even under 50+ concurrent requests.
         int updated = foodListingRepository.decrementStockIfAvailable(listingId, qty, now);
         if (updated != 1) {
             throw new ConflictException("Not enough stock or pickup deadline has passed");
         }
 
-        // Re-acquire lightweight proxies because the @Modifying query clears the persistence context.
         Reservation reservation = new Reservation(
                 userRepository.getReferenceById(customerId),
                 foodListingRepository.getReferenceById(listingId),
@@ -86,13 +126,23 @@ public class ReservationService {
                 idempotencyKey,
                 PaymentMethod.CASH);
 
-        try {
-            // saveAndFlush forces the INSERT now so constraint violations roll back stock decrement inside this tx.
-            return reservationRepository.saveAndFlush(reservation);
-        } catch (DataIntegrityViolationException ex) {
-            throw new ConflictException(
-                    "Customer already has an active reservation or reused an idempotency key");
-        }
+        // saveAndFlush forces the INSERT now so constraint violations roll back stock decrement in this tx.
+        Reservation saved = reservationRepository.saveAndFlush(reservation);
+        return new ReservationResponse(
+                saved.getId(),
+                customerId,
+                listingId,
+                listingTitle,
+                restaurantId,
+                restaurantName,
+                saved.getQty(),
+                unitPrice,
+                saved.getStatus(),
+                saved.getQrToken(),
+                saved.getPaymentMethod(),
+                saved.getPaymentStatus(),
+                pickupDeadline,
+                saved.getCreatedAt());
     }
 
     @Transactional
@@ -126,12 +176,21 @@ public class ReservationService {
         Reservation reservation = reservationRepository.findByQrTokenWithRestaurant(qrToken)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation not found for QR token"));
 
-        Long ownerId = reservation.getListing().getRestaurant().getOwner().getId();
+        var restaurant = reservation.getListing().getRestaurant();
+        Long ownerId = restaurant.getOwner().getId();
         if (!ownerId.equals(restaurantOwnerId)) {
             throw new ForbiddenOperationException("You do not own the restaurant for this reservation");
         }
+        if (restaurant.getStatus() != RestaurantStatus.APPROVED) {
+            throw new ConflictException("Restaurant is not approved");
+        }
 
-        int updated = reservationRepository.markCompletedIfReserved(reservation.getId(), Instant.now());
+        Instant now = Instant.now();
+        if (!reservation.getListing().getPickupDeadline().isAfter(now)) {
+            throw new ConflictException("Pickup deadline has passed");
+        }
+
+        int updated = reservationRepository.markCompletedIfReserved(reservation.getId(), now);
         if (updated != 1) {
             throw new ConflictException("Reservation is already completed, cancelled, or expired");
         }

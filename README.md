@@ -1,0 +1,49 @@
+# LastCrumb
+
+A food surplus management platform backend built with **Java 21**, **Spring Boot 4.1.4**, **Spring Security (JWT)**, **Spring Data JPA**, **PostgreSQL 17**, and **Flyway**.
+
+## Prerequisites
+- Java 21
+- PostgreSQL 17 (with a `lastcrumb` database created)
+- Docker (only needed when running Testcontainers integration tests)
+
+## Environment Variables
+Spring Boot **does not load `.env` files automatically**. Set these variables in your PowerShell session or IntelliJ Run Configuration (see `.env.example`):
+
+| Variable | Example | Notes |
+| --- | --- | --- |
+| `DB_URL` | `jdbc:postgresql://localhost:5432/lastcrumb` | PostgreSQL JDBC URL |
+| `DB_USERNAME` | `lastcrumb` | DB user |
+| `DB_PASSWORD` | *(local only)* | Never commit real passwords |
+| `JWT_SECRET` | *(32+ random UTF-8 chars)* | Required at startup for HS256 JWT signing |
+| `JWT_ISSUER` | `lastcrumb` | Optional (default `lastcrumb`) |
+| `JWT_ACCESS_TOKEN_MINUTES` | `60` | Optional (default `60`) |
+
+### Run Locally (PowerShell)
+```powershell
+$env:DB_URL = "jdbc:postgresql://localhost:5432/lastcrumb"
+$env:DB_USERNAME = "lastcrumb"
+$env:DB_PASSWORD = "YOUR_LOCAL_PASSWORD"
+$env:JWT_SECRET = "YOUR_32_PLUS_CHAR_RANDOM_SECRET_KEY"
+
+.\gradlew.bat clean test
+.\gradlew.bat bootRun
+```
+
+## Database Migrations
+Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-database-postgresql`), and Hibernate uses `ddl-auto: validate`:
+- `V1__init.sql` — `users`, `restaurants`, `food_listings`, `reservations`, partial unique index for max 1 active reservation per customer, rolling 30-day no-show index, and state/payment consistency checks.
+- `V2__lowercase_email_constraint.sql` — normalizes emails and enforces `CHECK (email = lower(email))`.
+
+## Current API Slice (Auth + JWT)
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/auth/register` | Public | `role` must be `CUSTOMER` or `RESTAURANT` (`ADMIN` rejected); returns JWT |
+| `POST` | `/api/v1/auth/login` | Public | Returns Bearer JWT |
+| `GET` | `/api/v1/auth/me` | Bearer JWT | Returns the authenticated user's summary |
+
+## Planned Next Slices
+1. Restaurant registration/approval + one-outlet v1 rule
+2. Food listing CRUD + browse endpoints
+3. Reservation endpoints (`POST`, cancel, QR pickup confirm) + 50-concurrent-request Testcontainers test
+4. Soft-delete account flow & phone verification

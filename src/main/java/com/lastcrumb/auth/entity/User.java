@@ -9,6 +9,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Locale;
 
 @Entity
 @Table(name = "users")
@@ -49,10 +50,17 @@ public class User {
     protected User() {
     }
 
+    public static String normalizeEmail(String email) {
+        if (email == null) {
+            return null;
+        }
+        return email.trim().toLowerCase(Locale.ROOT);
+    }
+
     public User(String email, String passwordHash, String phone, UserRole role) {
-        this.email = email;
+        this.email = normalizeEmail(email);
         this.passwordHash = passwordHash;
-        this.phone = phone;
+        this.phone = (phone == null || phone.isBlank()) ? null : phone.trim();
         this.role = role;
         this.phoneVerified = false;
         this.blocked = false;

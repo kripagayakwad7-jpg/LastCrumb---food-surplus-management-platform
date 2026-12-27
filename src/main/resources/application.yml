@@ -18,6 +18,11 @@ spring:
     locations: classpath:db/migration
 
 lastcrumb:
+  security:
+    jwt:
+      secret: ${JWT_SECRET:}
+      issuer: ${JWT_ISSUER:lastcrumb}
+      access-token-minutes: ${JWT_ACCESS_TOKEN_MINUTES:60}
   reservation:
     expiry-check-interval-ms: ${EXPIRY_CHECK_INTERVAL_MS:60000}
     no-show-threshold: 3
