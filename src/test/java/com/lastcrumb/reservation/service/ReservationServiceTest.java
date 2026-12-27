@@ -115,7 +115,8 @@ class ReservationServiceTest {
         User admin = user(99L, "admin@example.com", UserRole.ADMIN);
         Restaurant restaurant = approvedRestaurant(5L, owner, admin, "Golden Crust");
         FoodListing listing = listing(10L, restaurant, "Croissant Box", Instant.now().plus(Duration.ofHours(1)));
-        Reservation winner = new Reservation(customer, listing, 1, "winner-qr", "same-key", PaymentMethod.CASH);
+        Reservation winner = new Reservation(
+                customer, listing, 1, listing.getPrice(), "winner-qr", "same-key", PaymentMethod.CASH);
         ReflectionTestUtils.setField(winner, "id", 55L);
 
         when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(2L, "same-key"))
@@ -144,7 +145,8 @@ class ReservationServiceTest {
         User admin = user(99L, "admin@example.com", UserRole.ADMIN);
         Restaurant restaurant = approvedRestaurant(5L, owner, admin, "Golden Crust");
         FoodListing listing = listing(10L, restaurant, "Last Box", Instant.now().plus(Duration.ofHours(1)));
-        Reservation winner = new Reservation(customer, listing, 1, "winner-qr-last", "last-key", PaymentMethod.CASH);
+        Reservation winner = new Reservation(
+                customer, listing, 1, listing.getPrice(), "winner-qr-last", "last-key", PaymentMethod.CASH);
         ReflectionTestUtils.setField(winner, "id", 66L);
 
         when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(2L, "last-key"))
@@ -187,7 +189,8 @@ class ReservationServiceTest {
         User admin = user(99L, "admin@example.com", UserRole.ADMIN);
         Restaurant restaurant = approvedRestaurant(5L, owner, admin, "Golden Crust");
         FoodListing expiredListing = listing(10L, restaurant, "Bagels", Instant.now().minus(Duration.ofMinutes(5)));
-        Reservation reservation = new Reservation(customer, expiredListing, 1, "qr-late", "key-late", PaymentMethod.CASH);
+        Reservation reservation = new Reservation(
+                customer, expiredListing, 1, expiredListing.getPrice(), "qr-late", "key-late", PaymentMethod.CASH);
         ReflectionTestUtils.setField(reservation, "id", 88L);
 
         when(reservationRepository.findByQrTokenWithRestaurant("qr-late"))
@@ -207,7 +210,8 @@ class ReservationServiceTest {
         Restaurant pendingRestaurant = new Restaurant(owner, "Pending Cafe", "123 St");
         ReflectionTestUtils.setField(pendingRestaurant, "id", 5L);
         FoodListing listing = listing(10L, pendingRestaurant, "Muffins", Instant.now().plus(Duration.ofHours(1)));
-        Reservation reservation = new Reservation(customer, listing, 1, "qr-pending", "key-p", PaymentMethod.CASH);
+        Reservation reservation = new Reservation(
+                customer, listing, 1, listing.getPrice(), "qr-pending", "key-p", PaymentMethod.CASH);
         ReflectionTestUtils.setField(reservation, "id", 89L);
 
         when(reservationRepository.findByQrTokenWithRestaurant("qr-pending"))
@@ -227,7 +231,8 @@ class ReservationServiceTest {
         User admin = user(99L, "admin@example.com", UserRole.ADMIN);
         Restaurant restaurant = approvedRestaurant(5L, owner, admin, "Golden Crust");
         FoodListing listing = listing(10L, restaurant, "Puffs", Instant.now().plus(Duration.ofHours(1)));
-        Reservation reservation = new Reservation(customer, listing, 2, "qr-c", "key-c", PaymentMethod.CASH);
+        Reservation reservation = new Reservation(
+                customer, listing, 2, listing.getPrice(), "qr-c", "key-c", PaymentMethod.CASH);
         ReflectionTestUtils.setField(reservation, "id", 90L);
 
         when(reservationRepository.findByIdWithListing(90L)).thenReturn(Optional.of(reservation));

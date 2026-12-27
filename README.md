@@ -38,6 +38,7 @@ Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-dat
 - `V2__lowercase_email_constraint.sql` — normalizes emails and enforces `CHECK (email = lower(email))`.
 - `V3__add_restaurant_version.sql` — adds `version` column for optimistic locking on `restaurants`.
 - `V4__add_food_listing_version.sql` — adds `version` column so listing edits cannot overwrite concurrent reservation stock updates.
+- `V5__add_reservation_unit_price.sql` — snapshots `unit_price` on `reservations` so later price edits do not change cash due at pickup.
 
 ## Current API Slices
 ### Auth + JWT
@@ -65,9 +66,17 @@ Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-dat
 | `PUT` | `/api/v1/listings/{id}` | `RESTAURANT` (owner) | Requires `version`; returns `409` if stock/details changed concurrently |
 | `GET` | `/api/v1/listings?page=0&size=20` | `CUSTOMER` | Paginated browse: stock `> 0`, future deadline, `APPROVED` restaurant |
 
+### Reservations
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/reservations` | `CUSTOMER` | Reads customer from JWT; atomic stock decrement + `unit_price` snapshot; idempotent |
+| `GET` | `/api/v1/reservations/mine` | `CUSTOMER` | Lists caller's reservations (including active QR token) |
+| `POST` | `/api/v1/reservations/{id}/cancel` | `CUSTOMER` (owner) | `RESERVED` → `CANCELLED` before deadline; restores stock once |
+| `POST` | `/api/v1/reservations/confirm-pickup` | `RESTAURANT` (owner) | Scans `qrToken`, checks `APPROVED` + before deadline, marks `COMPLETED` / `PAID` |
+
 ### One-Time Local Admin Bootstrap
 Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` for **one** startup, then remove them and log in via `POST /api/v1/auth/login` (public registration always blocks `ADMIN`).
 
 ## Planned Next Slices
-1. Reservation endpoints (`POST`, cancel, QR pickup confirm)
-2. Soft-delete account flow & phone verification
+1. Soft-delete account flow & phone verification
+2. Run `ReservationConcurrencyIntegrationTest` in Docker / GitHub Actions CI

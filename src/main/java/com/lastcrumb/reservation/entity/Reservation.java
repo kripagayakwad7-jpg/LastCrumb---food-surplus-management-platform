@@ -13,6 +13,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import java.math.BigDecimal;
 import java.time.Instant;
 
 @Entity
@@ -33,6 +34,9 @@ public class Reservation {
 
     @Column(nullable = false)
     private int qty;
+
+    @Column(name = "unit_price", nullable = false, precision = 10, scale = 2)
+    private BigDecimal unitPrice;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -71,15 +75,20 @@ public class Reservation {
             User customer,
             FoodListing listing,
             int qty,
+            BigDecimal unitPrice,
             String qrToken,
             String idempotencyKey,
             PaymentMethod paymentMethod) {
         if (qty <= 0) {
             throw new IllegalArgumentException("qty must be positive");
         }
+        if (unitPrice == null || unitPrice.signum() < 0) {
+            throw new IllegalArgumentException("unitPrice cannot be negative");
+        }
         this.customer = customer;
         this.listing = listing;
         this.qty = qty;
+        this.unitPrice = unitPrice;
         this.status = ReservationStatus.RESERVED;
         this.qrToken = qrToken;
         this.paymentMethod = paymentMethod;
@@ -102,6 +111,10 @@ public class Reservation {
 
     public int getQty() {
         return qty;
+    }
+
+    public BigDecimal getUnitPrice() {
+        return unitPrice;
     }
 
     public ReservationStatus getStatus() {

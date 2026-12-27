@@ -253,6 +253,66 @@ class ReservationConcurrencyIntegrationTest {
                 .isEqualTo(3);
     }
 
+    @Test
+    void editingStockAfterReservationPreservesCancelAndAllowsNewReservation() {
+        FoodListing listing = saveListing("Cancel Safe Box", 5, Instant.now().plus(Duration.ofHours(2)));
+        User customer = userRepository.save(new User("cancelsafe@lastcrumb.test", "hash", null, UserRole.CUSTOMER));
+
+        ReservationResponse reserved = reservationService.createReservation(
+                customer.getId(), listing.getId(), 2, "cs-key-1");
+        FoodListing afterReserve = foodListingRepository.findById(listing.getId()).orElseThrow();
+        assertThat(afterReserve.getInitialQty()).isEqualTo(5);
+        assertThat(afterReserve.getAvailableQty()).isEqualTo(3);
+
+        // Owner bumps availableQty back to 5 using the latest version; initialQty must become 5 + 2 = 7.
+        foodListingService.updateListing(
+                owner.getId(),
+                listing.getId(),
+                new UpdateListingRequest(
+                        afterReserve.getVersion(),
+                        "Cancel Safe Box",
+                        "Restocked",
+                        "gluten",
+                        new BigDecimal("99.00"),
+                        5,
+                        afterReserve.getPreparedAt(),
+                        afterReserve.getPickupDeadline()));
+
+        // Reservation unitPrice must remain the original 49.00 despite the listing price edit to 99.00.
+        assertThat(reservationService.getMyReservations(customer.getId()).getFirst().unitPrice())
+                .isEqualByComparingTo("49.00");
+
+        // Changing pickup deadline while an active reservation exists must be rejected.
+        FoodListing afterEdit = foodListingRepository.findById(listing.getId()).orElseThrow();
+        assertThat(afterEdit.getInitialQty()).isEqualTo(7);
+        assertThat(afterEdit.getAvailableQty()).isEqualTo(5);
+        assertThatThrownBy(() -> foodListingService.updateListing(
+                owner.getId(),
+                listing.getId(),
+                new UpdateListingRequest(
+                        afterEdit.getVersion(),
+                        "Cancel Safe Box",
+                        "Shortened",
+                        "gluten",
+                        new BigDecimal("99.00"),
+                        5,
+                        afterEdit.getPreparedAt(),
+                        afterEdit.getPickupDeadline().minus(Duration.ofMinutes(20)))))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("deadline");
+
+        // Cancel returns 2 => initialQty=7, availableQty=7 (never violates available_qty <= initial_qty).
+        reservationService.cancelReservation(customer.getId(), reserved.id());
+        FoodListing afterCancel = foodListingRepository.findById(listing.getId()).orElseThrow();
+        assertThat(afterCancel.getInitialQty()).isEqualTo(7);
+        assertThat(afterCancel.getAvailableQty()).isEqualTo(7);
+
+        // Customer is no longer blocked and can reserve again at the updated 99.00 price.
+        ReservationResponse next = reservationService.createReservation(
+                customer.getId(), listing.getId(), 1, "cs-key-2");
+        assertThat(next.unitPrice()).isEqualByComparingTo("99.00");
+    }
+
     private FoodListing saveListing(String title, int qty, Instant deadline) {
         FoodListing listing = new FoodListing(
                 restaurant,

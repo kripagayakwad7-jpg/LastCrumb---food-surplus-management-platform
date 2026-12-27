@@ -14,6 +14,7 @@ import com.lastcrumb.reservation.entity.Reservation;
 import com.lastcrumb.reservation.repository.ReservationRepository;
 import com.lastcrumb.restaurant.entity.RestaurantStatus;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -135,6 +136,7 @@ public class ReservationService {
                 userRepository.getReferenceById(customerId),
                 foodListingRepository.getReferenceById(listingId),
                 qty,
+                unitPrice,
                 qrTokenGenerator.generate(),
                 idempotencyKey,
                 PaymentMethod.CASH);
@@ -149,13 +151,28 @@ public class ReservationService {
                 restaurantId,
                 restaurantName,
                 saved.getQty(),
-                unitPrice,
+                saved.getUnitPrice(),
                 saved.getStatus(),
                 saved.getQrToken(),
                 saved.getPaymentMethod(),
                 saved.getPaymentStatus(),
                 pickupDeadline,
                 saved.getCreatedAt());
+    }
+
+    @Transactional(readOnly = true)
+    public List<ReservationResponse> getMyReservations(Long customerId) {
+        User customer = userRepository.findById(customerId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        if (customer.getDeletedAt() != null || customer.isBlocked()) {
+            throw new ForbiddenOperationException("Account is blocked or deleted");
+        }
+        if (customer.getRole() != UserRole.CUSTOMER) {
+            throw new ForbiddenOperationException("Only customer accounts can view their reservations");
+        }
+        return reservationRepository.findByCustomerIdWithDetails(customerId).stream()
+                .map(ReservationResponse::from)
+                .toList();
     }
 
     @Transactional

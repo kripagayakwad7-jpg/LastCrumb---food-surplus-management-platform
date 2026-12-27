@@ -37,7 +37,7 @@ public record ReservationResponse(
                 restaurant.getId(),
                 restaurant.getName(),
                 reservation.getQty(),
-                listing.getPrice(),
+                reservation.getUnitPrice(),
                 reservation.getStatus(),
                 reservation.getQrToken(),
                 reservation.getPaymentMethod(),

@@ -31,6 +31,18 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
             SELECT r
             FROM Reservation r
             JOIN FETCH r.listing l
+            JOIN FETCH l.restaurant
+            WHERE r.customer.id = :customerId
+            ORDER BY r.createdAt DESC
+            """)
+    List<Reservation> findByCustomerIdWithDetails(@Param("customerId") Long customerId);
+
+    boolean existsByListingIdAndStatus(Long listingId, ReservationStatus status);
+
+    @Query("""
+            SELECT r
+            FROM Reservation r
+            JOIN FETCH r.listing l
             JOIN FETCH l.restaurant rest
             JOIN FETCH rest.owner
             WHERE r.qrToken = :qrToken

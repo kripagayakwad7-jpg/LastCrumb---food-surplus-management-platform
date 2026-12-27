@@ -21,6 +21,8 @@ import com.lastcrumb.listing.dto.ListingResponse;
 import com.lastcrumb.listing.dto.UpdateListingRequest;
 import com.lastcrumb.listing.entity.FoodListing;
 import com.lastcrumb.listing.repository.FoodListingRepository;
+import com.lastcrumb.reservation.entity.ReservationStatus;
+import com.lastcrumb.reservation.repository.ReservationRepository;
 import com.lastcrumb.restaurant.entity.Restaurant;
 import com.lastcrumb.restaurant.repository.RestaurantRepository;
 import java.math.BigDecimal;
@@ -44,6 +46,8 @@ class FoodListingServiceTest {
     private FoodListingRepository foodListingRepository;
     @Mock
     private RestaurantRepository restaurantRepository;
+    @Mock
+    private ReservationRepository reservationRepository;
     @Mock
     private UserRepository userRepository;
 
@@ -142,6 +146,8 @@ class FoodListingServiceTest {
 
         when(userRepository.findById(1L)).thenReturn(Optional.of(owner));
         when(foodListingRepository.findByIdWithRestaurantAndOwner(10L)).thenReturn(Optional.of(listing));
+        when(reservationRepository.existsByListingIdAndStatus(10L, ReservationStatus.RESERVED))
+                .thenReturn(false);
         when(foodListingRepository.updateIfVersionMatches(
                 eq(10L), eq(0L), eq("Updated"), any(), any(), eq(new BigDecimal("45.00")),
                 eq(5), eq(5), eq(prep), eq(deadline))).thenReturn(0);
@@ -150,6 +156,55 @@ class FoodListingServiceTest {
                 0L, "Updated", null, null, new BigDecimal("45.00"), 5, prep, deadline)))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining("concurrently");
+    }
+
+    @Test
+    void updateListingPreservesReservedCountInInitialQty() {
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        User admin = user(99L, "admin@example.com", UserRole.ADMIN);
+        Restaurant approved = approvedRestaurant(5L, owner, admin);
+        // initialQty=5, availableQty=3 => 2 already reserved
+        FoodListing listing = listing(10L, approved, 5, 1L);
+        ReflectionTestUtils.setField(listing, "availableQty", 3);
+        Instant prep = listing.getPreparedAt();
+        Instant deadline = listing.getPickupDeadline();
+
+        when(userRepository.findById(1L)).thenReturn(Optional.of(owner));
+        when(foodListingRepository.findByIdWithRestaurantAndOwner(10L)).thenReturn(Optional.of(listing));
+        when(foodListingRepository.updateIfVersionMatches(
+                eq(10L), eq(1L), eq("Restocked"), any(), any(), eq(new BigDecimal("50.00")),
+                eq(7), eq(5), eq(prep), eq(deadline))).thenReturn(1);
+
+        ListingResponse result = service.updateListing(1L, 10L, new UpdateListingRequest(
+                1L, "Restocked", null, null, new BigDecimal("50.00"), 5, prep, deadline));
+
+        verify(foodListingRepository).updateIfVersionMatches(
+                eq(10L), eq(1L), eq("Restocked"), any(), any(), eq(new BigDecimal("50.00")),
+                eq(7), eq(5), eq(prep), eq(deadline));
+        assertThat(result).isNotNull();
+    }
+
+    @Test
+    void updateListingRejectsDeadlineChangeWhenActiveReservationExists() {
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        User admin = user(99L, "admin@example.com", UserRole.ADMIN);
+        Restaurant approved = approvedRestaurant(5L, owner, admin);
+        FoodListing listing = listing(10L, approved, 5, 1L);
+        Instant shorterDeadline = listing.getPickupDeadline().minus(Duration.ofMinutes(30));
+
+        when(userRepository.findById(1L)).thenReturn(Optional.of(owner));
+        when(foodListingRepository.findByIdWithRestaurantAndOwner(10L)).thenReturn(Optional.of(listing));
+        when(reservationRepository.existsByListingIdAndStatus(10L, ReservationStatus.RESERVED))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> service.updateListing(1L, 10L, new UpdateListingRequest(
+                1L, "Shortened", null, null, new BigDecimal("50.00"), 5,
+                listing.getPreparedAt(), shorterDeadline)))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("deadline");
+
+        verify(foodListingRepository, never()).updateIfVersionMatches(
+                anyLong(), anyLong(), any(), any(), any(), any(), anyInt(), anyInt(), any(), any());
     }
 
     @Test

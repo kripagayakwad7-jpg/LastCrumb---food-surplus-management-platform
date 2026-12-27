@@ -12,6 +12,8 @@ import com.lastcrumb.listing.dto.ListingResponse;
 import com.lastcrumb.listing.dto.UpdateListingRequest;
 import com.lastcrumb.listing.entity.FoodListing;
 import com.lastcrumb.listing.repository.FoodListingRepository;
+import com.lastcrumb.reservation.entity.ReservationStatus;
+import com.lastcrumb.reservation.repository.ReservationRepository;
 import com.lastcrumb.restaurant.entity.Restaurant;
 import com.lastcrumb.restaurant.entity.RestaurantStatus;
 import com.lastcrumb.restaurant.repository.RestaurantRepository;
@@ -31,14 +33,17 @@ public class FoodListingService {
 
     private final FoodListingRepository foodListingRepository;
     private final RestaurantRepository restaurantRepository;
+    private final ReservationRepository reservationRepository;
     private final UserRepository userRepository;
 
     public FoodListingService(
             FoodListingRepository foodListingRepository,
             RestaurantRepository restaurantRepository,
+            ReservationRepository reservationRepository,
             UserRepository userRepository) {
         this.foodListingRepository = foodListingRepository;
         this.restaurantRepository = restaurantRepository;
+        this.reservationRepository = reservationRepository;
         this.userRepository = userRepository;
     }
 
@@ -100,7 +105,16 @@ public class FoodListingService {
         Instant now = Instant.now();
         validateTimes(request.preparedAt(), request.pickupDeadline(), now);
 
-        int nextInitialQty = Math.max(existing.getInitialQty(), request.availableQty());
+        boolean deadlineChanged = !request.pickupDeadline().equals(existing.getPickupDeadline());
+        if (deadlineChanged
+                && reservationRepository.existsByListingIdAndStatus(listingId, ReservationStatus.RESERVED)) {
+            throw new ConflictException(
+                    "Cannot change pickup deadline while active reservations exist");
+        }
+
+        // Preserve reserved/sold count so later cancel or expiry never violates available_qty <= initial_qty.
+        int reservedOrSold = existing.getInitialQty() - existing.getAvailableQty();
+        int nextInitialQty = Math.max(1, request.availableQty() + reservedOrSold);
 
         int updated = foodListingRepository.updateIfVersionMatches(
                 listingId,
