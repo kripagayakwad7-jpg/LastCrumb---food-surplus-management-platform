@@ -7,9 +7,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface RestaurantRepository extends JpaRepository<Restaurant, Long> {
 
-    List<Restaurant> findByOwnerId(Long ownerId);
+    List<Restaurant> findByOwnerIdOrderByCreatedAtAsc(Long ownerId);
 
     boolean existsByOwnerId(Long ownerId);
 
-    List<Restaurant> findByStatus(RestaurantStatus status);
+    List<Restaurant> findByStatusOrderByCreatedAtAsc(RestaurantStatus status);
 }

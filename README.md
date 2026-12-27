@@ -18,6 +18,8 @@ Spring Boot **does not load `.env` files automatically**. Set these variables in
 | `JWT_SECRET` | *(32+ random UTF-8 chars)* | Required at startup for HS256 JWT signing |
 | `JWT_ISSUER` | `lastcrumb` | Optional (default `lastcrumb`) |
 | `JWT_ACCESS_TOKEN_MINUTES` | `60` | Optional (default `60`) |
+| `ADMIN_EMAIL` | *(optional)* | One-time admin bootstrap email (unset after first run) |
+| `ADMIN_PASSWORD` | *(optional)* | One-time admin bootstrap password, 8–72 chars (unset after first run) |
 
 ### Run Locally (PowerShell)
 ```powershell
@@ -35,15 +37,27 @@ Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-dat
 - `V1__init.sql` — `users`, `restaurants`, `food_listings`, `reservations`, partial unique index for max 1 active reservation per customer, rolling 30-day no-show index, and state/payment consistency checks.
 - `V2__lowercase_email_constraint.sql` — normalizes emails and enforces `CHECK (email = lower(email))`.
 
-## Current API Slice (Auth + JWT)
+## Current API Slices
+### Auth + JWT
 | Method | Path | Auth | Notes |
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/auth/register` | Public | `role` must be `CUSTOMER` or `RESTAURANT` (`ADMIN` rejected); returns JWT |
 | `POST` | `/api/v1/auth/login` | Public | Returns Bearer JWT |
 | `GET` | `/api/v1/auth/me` | Bearer JWT | Returns the authenticated user's summary |
 
+### Restaurants
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/restaurants` | `RESTAURANT` | Submits outlet as `PENDING` (enforces 1 outlet per owner) |
+| `GET` | `/api/v1/restaurants/me` | `RESTAURANT` | Lists the owner's outlet(s) |
+| `GET` | `/api/v1/restaurants?status=PENDING` | `ADMIN` | Lists outlets by status (defaults to `PENDING`) |
+| `POST` | `/api/v1/restaurants/{id}/approve` | `ADMIN` | `PENDING` → `APPROVED` |
+| `POST` | `/api/v1/restaurants/{id}/reject` | `ADMIN` | `PENDING` → `REJECTED` |
+
+### One-Time Local Admin Bootstrap
+Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` for **one** startup, then remove them and log in via `POST /api/v1/auth/login` (public registration always blocks `ADMIN`).
+
 ## Planned Next Slices
-1. Restaurant registration/approval + one-outlet v1 rule
-2. Food listing CRUD + browse endpoints
-3. Reservation endpoints (`POST`, cancel, QR pickup confirm) + 50-concurrent-request Testcontainers test
-4. Soft-delete account flow & phone verification
+1. Food listing CRUD + browse endpoints
+2. Reservation endpoints (`POST`, cancel, QR pickup confirm)
+3. Soft-delete account flow & phone verification

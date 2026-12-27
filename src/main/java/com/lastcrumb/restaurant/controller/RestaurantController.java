@@ -1,0 +1,71 @@
+package com.lastcrumb.restaurant.controller;
+
+import com.lastcrumb.common.security.CurrentUser;
+import com.lastcrumb.restaurant.dto.CreateRestaurantRequest;
+import com.lastcrumb.restaurant.dto.RestaurantResponse;
+import com.lastcrumb.restaurant.entity.RestaurantStatus;
+import com.lastcrumb.restaurant.service.RestaurantService;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1/restaurants")
+public class RestaurantController {
+
+    private final RestaurantService restaurantService;
+
+    public RestaurantController(RestaurantService restaurantService) {
+        this.restaurantService = restaurantService;
+    }
+
+    @PostMapping
+    @PreAuthorize("hasRole('RESTAURANT')")
+    public ResponseEntity<RestaurantResponse> registerOutlet(
+            @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody CreateRestaurantRequest request) {
+        RestaurantResponse created = restaurantService.registerOutlet(CurrentUser.userId(jwt), request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @GetMapping("/me")
+    @PreAuthorize("hasRole('RESTAURANT')")
+    public ResponseEntity<List<RestaurantResponse>> getMyOutlets(@AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok(restaurantService.getMyOutlets(CurrentUser.userId(jwt)));
+    }
+
+    @GetMapping
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<List<RestaurantResponse>> listByStatus(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(defaultValue = "PENDING") RestaurantStatus status) {
+        return ResponseEntity.ok(restaurantService.listByStatus(CurrentUser.userId(jwt), status));
+    }
+
+    @PostMapping("/{id}/approve")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<RestaurantResponse> approveRestaurant(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long id) {
+        return ResponseEntity.ok(restaurantService.approveRestaurant(CurrentUser.userId(jwt), id));
+    }
+
+    @PostMapping("/{id}/reject")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<RestaurantResponse> rejectRestaurant(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long id) {
+        return ResponseEntity.ok(restaurantService.rejectRestaurant(CurrentUser.userId(jwt), id));
+    }
+}
