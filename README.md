@@ -36,6 +36,7 @@ $env:JWT_SECRET = "YOUR_32_PLUS_CHAR_RANDOM_SECRET_KEY"
 Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-database-postgresql`), and Hibernate uses `ddl-auto: validate`:
 - `V1__init.sql` — `users`, `restaurants`, `food_listings`, `reservations`, partial unique index for max 1 active reservation per customer, rolling 30-day no-show index, and state/payment consistency checks.
 - `V2__lowercase_email_constraint.sql` — normalizes emails and enforces `CHECK (email = lower(email))`.
+- `V3__add_restaurant_version.sql` — adds `version` column for optimistic locking on `restaurants`.
 
 ## Current API Slices
 ### Auth + JWT
@@ -49,6 +50,7 @@ Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-dat
 | Method | Path | Auth | Notes |
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/restaurants` | `RESTAURANT` | Submits outlet as `PENDING` (enforces 1 outlet per owner) |
+| `PUT` | `/api/v1/restaurants/{id}/resubmit` | `RESTAURANT` (owner) | Moves `REJECTED` → `PENDING` with corrected `name` and `address` |
 | `GET` | `/api/v1/restaurants/me` | `RESTAURANT` | Lists the owner's outlet(s) |
 | `GET` | `/api/v1/restaurants?status=PENDING` | `ADMIN` | Lists outlets by status (defaults to `PENDING`) |
 | `POST` | `/api/v1/restaurants/{id}/approve` | `ADMIN` | `PENDING` → `APPROVED` |

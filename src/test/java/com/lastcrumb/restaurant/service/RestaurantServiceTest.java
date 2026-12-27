@@ -92,6 +92,7 @@ class RestaurantServiceTest {
 
         when(userRepository.findById(99L)).thenReturn(Optional.of(admin));
         when(restaurantRepository.findById(15L)).thenReturn(Optional.of(restaurant));
+        when(restaurantRepository.saveAndFlush(restaurant)).thenReturn(restaurant);
 
         RestaurantResponse response = service.approveRestaurant(99L, 15L);
 
@@ -124,6 +125,7 @@ class RestaurantServiceTest {
 
         when(userRepository.findById(99L)).thenReturn(Optional.of(admin));
         when(restaurantRepository.findById(16L)).thenReturn(Optional.of(restaurant));
+        when(restaurantRepository.saveAndFlush(restaurant)).thenReturn(restaurant);
 
         RestaurantResponse response = service.rejectRestaurant(99L, 16L);
 
@@ -138,6 +140,58 @@ class RestaurantServiceTest {
 
         assertThatThrownBy(() -> service.rejectRestaurant(1L, 16L))
                 .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void resubmitRestaurantMovesRejectedBackToPendingWithUpdatedDetails() {
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        Restaurant restaurant = new Restaurant(owner, "Old Name", "Old Address");
+        ReflectionTestUtils.setField(restaurant, "id", 17L);
+        restaurant.reject();
+
+        when(userRepository.findById(1L)).thenReturn(Optional.of(owner));
+        when(restaurantRepository.findById(17L)).thenReturn(Optional.of(restaurant));
+        when(restaurantRepository.saveAndFlush(restaurant)).thenReturn(restaurant);
+
+        RestaurantResponse response = service.resubmitRestaurant(
+                1L, 17L, new CreateRestaurantRequest("  Fixed Bakery  ", "  New Rd 9  "));
+
+        assertThat(response.status()).isEqualTo(RestaurantStatus.PENDING);
+        assertThat(response.name()).isEqualTo("Fixed Bakery");
+        assertThat(response.address()).isEqualTo("New Rd 9");
+        assertThat(response.approvedAt()).isNull();
+        assertThat(response.approvedById()).isNull();
+    }
+
+    @Test
+    void resubmitRestaurantRejectsNonOwner() {
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        User other = user(2L, "other@example.com", UserRole.RESTAURANT);
+        Restaurant restaurant = new Restaurant(owner, "Bakery", "Main Rd");
+        ReflectionTestUtils.setField(restaurant, "id", 17L);
+        restaurant.reject();
+
+        when(userRepository.findById(2L)).thenReturn(Optional.of(other));
+        when(restaurantRepository.findById(17L)).thenReturn(Optional.of(restaurant));
+
+        assertThatThrownBy(() -> service.resubmitRestaurant(
+                2L, 17L, new CreateRestaurantRequest("Hijack", "Fake St")))
+                .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void resubmitRestaurantRejectsNonRejectedStatus() {
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        Restaurant restaurant = new Restaurant(owner, "Bakery", "Main Rd");
+        ReflectionTestUtils.setField(restaurant, "id", 17L);
+
+        when(userRepository.findById(1L)).thenReturn(Optional.of(owner));
+        when(restaurantRepository.findById(17L)).thenReturn(Optional.of(restaurant));
+
+        assertThatThrownBy(() -> service.resubmitRestaurant(
+                1L, 17L, new CreateRestaurantRequest("New", "New Rd")))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("REJECTED");
     }
 
     private User user(Long id, String email, UserRole role) {

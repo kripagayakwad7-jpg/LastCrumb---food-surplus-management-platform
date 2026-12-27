@@ -17,6 +17,7 @@ build/
 !.env.example
 application-local.yml
 application-local.properties
+run-local.ps1
 *.pem
 *.key
 *.jks

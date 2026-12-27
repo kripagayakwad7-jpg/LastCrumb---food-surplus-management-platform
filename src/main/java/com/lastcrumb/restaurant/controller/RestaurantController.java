@@ -15,6 +15,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -51,6 +52,16 @@ public class RestaurantController {
             @AuthenticationPrincipal Jwt jwt,
             @RequestParam(defaultValue = "PENDING") RestaurantStatus status) {
         return ResponseEntity.ok(restaurantService.listByStatus(CurrentUser.userId(jwt), status));
+    }
+
+    @PutMapping("/{id}/resubmit")
+    @PreAuthorize("hasRole('RESTAURANT')")
+    public ResponseEntity<RestaurantResponse> resubmitRestaurant(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long id,
+            @Valid @RequestBody CreateRestaurantRequest request) {
+        return ResponseEntity.ok(
+                restaurantService.resubmitRestaurant(CurrentUser.userId(jwt), id, request));
     }
 
     @PostMapping("/{id}/approve")

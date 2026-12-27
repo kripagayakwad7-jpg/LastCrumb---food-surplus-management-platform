@@ -12,6 +12,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.Instant;
 
 @Entity
@@ -36,6 +37,10 @@ public class Restaurant {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private RestaurantStatus status;
+
+    @Version
+    @Column(nullable = false)
+    private long version;
 
     @Column(name = "approved_at")
     private Instant approvedAt;
@@ -74,6 +79,17 @@ public class Restaurant {
         this.status = RestaurantStatus.REJECTED;
     }
 
+    public void resubmit(String name, String address) {
+        if (this.status != RestaurantStatus.REJECTED) {
+            throw new IllegalStateException("Only REJECTED restaurants can be resubmitted");
+        }
+        this.name = name;
+        this.address = address;
+        this.status = RestaurantStatus.PENDING;
+        this.approvedAt = null;
+        this.approvedBy = null;
+    }
+
     public void suspend() {
         if (this.status != RestaurantStatus.APPROVED) {
             throw new IllegalStateException("Only APPROVED restaurants can be suspended");
@@ -106,6 +122,10 @@ public class Restaurant {
 
     public RestaurantStatus getStatus() {
         return status;
+    }
+
+    public long getVersion() {
+        return version;
     }
 
     public Instant getApprovedAt() {

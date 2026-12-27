@@ -40,7 +40,8 @@ public class RestaurantService {
         requireActiveRole(owner, UserRole.RESTAURANT, "Only restaurant accounts can register an outlet");
 
         if (restaurantRepository.existsByOwnerId(ownerId)) {
-            throw new ConflictException("You already have a registered outlet");
+            throw new ConflictException(
+                    "You already have a registered outlet; resubmit it if it was rejected");
         }
 
         Restaurant restaurant = new Restaurant(
@@ -74,6 +75,27 @@ public class RestaurantService {
     }
 
     @Transactional
+    public RestaurantResponse resubmitRestaurant(
+            Long ownerId, Long restaurantId, CreateRestaurantRequest request) {
+        User owner = userRepository.findById(ownerId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        requireActiveRole(owner, UserRole.RESTAURANT, "Only restaurant accounts can resubmit an outlet");
+
+        Restaurant restaurant = restaurantRepository.findById(restaurantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Restaurant not found"));
+        if (!restaurant.getOwner().getId().equals(ownerId)) {
+            throw new ForbiddenOperationException("You do not own this restaurant");
+        }
+        if (restaurant.getStatus() != RestaurantStatus.REJECTED) {
+            throw new ConflictException("Only REJECTED restaurants can be resubmitted");
+        }
+
+        restaurant.resubmit(request.name().trim(), request.address().trim());
+        Restaurant saved = restaurantRepository.saveAndFlush(restaurant);
+        return RestaurantResponse.from(saved);
+    }
+
+    @Transactional
     public RestaurantResponse approveRestaurant(Long adminId, Long restaurantId) {
         User admin = userRepository.findById(adminId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
@@ -86,7 +108,8 @@ public class RestaurantService {
         }
 
         restaurant.approve(admin, Instant.now());
-        return RestaurantResponse.from(restaurant);
+        Restaurant saved = restaurantRepository.saveAndFlush(restaurant);
+        return RestaurantResponse.from(saved);
     }
 
     @Transactional
@@ -102,7 +125,8 @@ public class RestaurantService {
         }
 
         restaurant.reject();
-        return RestaurantResponse.from(restaurant);
+        Restaurant saved = restaurantRepository.saveAndFlush(restaurant);
+        return RestaurantResponse.from(saved);
     }
 
     private void requireActiveRole(User user, UserRole expectedRole, String message) {
