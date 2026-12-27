@@ -70,14 +70,27 @@ public class ReservationService {
             return writeTx.execute(
                     status -> createReservationInTransaction(customerId, listingId, qty, idempotencyKey));
         } catch (DataIntegrityViolationException ex) {
-            Optional<ReservationResponse> retryWinner = readTx.execute(status ->
-                    reservationRepository
-                            .findByCustomerIdAndIdempotencyKeyWithDetails(customerId, idempotencyKey)
-                            .map(ReservationResponse::from));
-            if (retryWinner != null && retryWinner.isPresent()) {
-                return retryWinner.get();
-            }
-            throw new ConflictException("Customer already has an active reservation");
+            return findIdempotencyWinner(customerId, idempotencyKey)
+                    .orElseThrow(() -> new ConflictException("Customer already has an active reservation"));
+        } catch (StockUnavailableException ex) {
+            // If two identical requests raced for the last item, the winner blocked our UPDATE,
+            // committed its row, and made available_qty=0. Look it up in a fresh read transaction.
+            return findIdempotencyWinner(customerId, idempotencyKey)
+                    .orElseThrow(() -> new ConflictException(ex.getMessage()));
+        }
+    }
+
+    private Optional<ReservationResponse> findIdempotencyWinner(Long customerId, String idempotencyKey) {
+        Optional<ReservationResponse> result = readTx.execute(status ->
+                reservationRepository
+                        .findByCustomerIdAndIdempotencyKeyWithDetails(customerId, idempotencyKey)
+                        .map(ReservationResponse::from));
+        return result == null ? Optional.empty() : result;
+    }
+
+    private static final class StockUnavailableException extends RuntimeException {
+        private StockUnavailableException(String message) {
+            super(message);
         }
     }
 
@@ -115,7 +128,7 @@ public class ReservationService {
         // Atomic stock update prevents overselling even under 50+ concurrent requests.
         int updated = foodListingRepository.decrementStockIfAvailable(listingId, qty, now);
         if (updated != 1) {
-            throw new ConflictException("Not enough stock or pickup deadline has passed");
+            throw new StockUnavailableException("Not enough stock or pickup deadline has passed");
         }
 
         Reservation reservation = new Reservation(

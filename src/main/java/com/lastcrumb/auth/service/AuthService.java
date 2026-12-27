@@ -66,11 +66,12 @@ public class AuthService {
         User user = userRepository.findByEmailAndDeletedAtIsNull(normalizedEmail)
                 .orElseThrow(() -> new InvalidCredentialsException("Invalid email or password"));
 
-        if (user.isBlocked()) {
-            throw new ForbiddenOperationException("Account is blocked");
-        }
+        // Check password before account status so callers cannot probe whether an email is blocked.
         if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
             throw new InvalidCredentialsException("Invalid email or password");
+        }
+        if (user.isBlocked()) {
+            throw new ForbiddenOperationException("Account is blocked");
         }
 
         return buildAuthResponse(user);

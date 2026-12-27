@@ -1,0 +1,233 @@
+package com.lastcrumb.reservation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.lastcrumb.auth.entity.User;
+import com.lastcrumb.auth.entity.UserRole;
+import com.lastcrumb.auth.repository.UserRepository;
+import com.lastcrumb.common.exception.ConflictException;
+import com.lastcrumb.listing.entity.FoodListing;
+import com.lastcrumb.listing.repository.FoodListingRepository;
+import com.lastcrumb.reservation.dto.ReservationResponse;
+import com.lastcrumb.reservation.repository.ReservationRepository;
+import com.lastcrumb.reservation.service.ReservationExpiryService;
+import com.lastcrumb.reservation.service.ReservationService;
+import com.lastcrumb.restaurant.entity.Restaurant;
+import com.lastcrumb.restaurant.repository.RestaurantRepository;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/**
+ * Full PostgreSQL 17 integration tests verifying Flyway migrations, SQL constraints,
+ * atomic stock decrement under 50-way concurrency, idempotency races, and single stock return.
+ *
+ * <p>Skipped automatically on machines without Docker; runs in CI or whenever Docker is available.
+ */
+@SpringBootTest(properties = "spring.task.scheduling.enabled=false")
+@Testcontainers(disabledWithoutDocker = true)
+class ReservationConcurrencyIntegrationTest {
+
+    @Container
+    @ServiceConnection
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
+
+    @DynamicPropertySource
+    static void jwtTestProperties(DynamicPropertyRegistry registry) {
+        registry.add("lastcrumb.security.jwt.secret",
+                () -> "test-only-jwt-secret-key-at-least-32-bytes-long");
+    }
+
+    @Autowired
+    private ReservationService reservationService;
+    @Autowired
+    private ReservationExpiryService expiryService;
+    @Autowired
+    private UserRepository userRepository;
+    @Autowired
+    private RestaurantRepository restaurantRepository;
+    @Autowired
+    private FoodListingRepository foodListingRepository;
+    @Autowired
+    private ReservationRepository reservationRepository;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    private User admin;
+    private User owner;
+    private Restaurant restaurant;
+
+    @BeforeEach
+    void setUp() {
+        reservationRepository.deleteAll();
+        foodListingRepository.deleteAll();
+        restaurantRepository.deleteAll();
+        userRepository.deleteAll();
+
+        admin = userRepository.save(new User("admin@lastcrumb.test", "hash", null, UserRole.ADMIN));
+        owner = userRepository.save(new User("owner@lastcrumb.test", "hash", null, UserRole.RESTAURANT));
+        restaurant = new Restaurant(owner, "Bakery One", "Main Street");
+        restaurant.approve(admin, Instant.now());
+        restaurant = restaurantRepository.save(restaurant);
+    }
+
+    @Test
+    void flywayConstraintsRejectUppercaseEmailAndMultipleActiveReservations() {
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO users (email, password_hash, role) VALUES (?, ?, ?)",
+                "UPPER@example.com", "hash", "CUSTOMER"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        User customer = userRepository.save(new User("single@lastcrumb.test", "hash", null, UserRole.CUSTOMER));
+        FoodListing listing1 = saveListing("Box 1", 2, Instant.now().plus(Duration.ofHours(2)));
+        FoodListing listing2 = saveListing("Box 2", 2, Instant.now().plus(Duration.ofHours(2)));
+
+        reservationService.createReservation(customer.getId(), listing1.getId(), 1, "key-1");
+
+        assertThatThrownBy(() ->
+                reservationService.createReservation(customer.getId(), listing2.getId(), 1, "key-2"))
+                .isInstanceOf(ConflictException.class);
+
+        // Listing 2 stock must have rolled back cleanly when the partial unique index fired.
+        FoodListing reloaded2 = foodListingRepository.findById(listing2.getId()).orElseThrow();
+        assertThat(reloaded2.getAvailableQty()).isEqualTo(2);
+    }
+
+    @Test
+    void fiftySimultaneousRequestsForOneBoxProduceExactlyOneReservation() throws Exception {
+        int threads = 50;
+        FoodListing lastBox = saveListing("Last Box", 1, Instant.now().plus(Duration.ofHours(2)));
+        List<Long> customerIds = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            User c = userRepository.save(
+                    new User("cust" + i + "@lastcrumb.test", "hash", null, UserRole.CUSTOMER));
+            customerIds.add(c.getId());
+        }
+
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger successes = new AtomicInteger();
+        AtomicInteger conflicts = new AtomicInteger();
+        List<Future<?>> futures = new ArrayList<>();
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            for (Long customerId : customerIds) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    try {
+                        start.await();
+                        reservationService.createReservation(
+                                customerId, lastBox.getId(), 1, UUID.randomUUID().toString());
+                        successes.incrementAndGet();
+                    } catch (ConflictException ex) {
+                        conflicts.incrementAndGet();
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                }));
+            }
+            ready.await();
+            start.countDown();
+            for (Future<?> f : futures) {
+                f.get();
+            }
+        }
+
+        assertThat(successes.get()).isEqualTo(1);
+        assertThat(conflicts.get()).isEqualTo(threads - 1);
+        assertThat(reservationRepository.count()).isEqualTo(1L);
+        assertThat(foodListingRepository.findById(lastBox.getId()).orElseThrow().getAvailableQty())
+                .isZero();
+    }
+
+    @Test
+    void concurrentIdenticalRetryForLastItemReturnsSameReservation() throws Exception {
+        FoodListing lastBox = saveListing("Final Croissant", 1, Instant.now().plus(Duration.ofHours(2)));
+        User customer = userRepository.save(new User("retry@lastcrumb.test", "hash", null, UserRole.CUSTOMER));
+        String sameKey = "idem-last-item-1";
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<ReservationResponse> f1 = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                return reservationService.createReservation(customer.getId(), lastBox.getId(), 1, sameKey);
+            });
+            Future<ReservationResponse> f2 = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                return reservationService.createReservation(customer.getId(), lastBox.getId(), 1, sameKey);
+            });
+            ready.await();
+            start.countDown();
+
+            ReservationResponse r1 = f1.get();
+            ReservationResponse r2 = f2.get();
+            assertThat(r1.id()).isEqualTo(r2.id());
+            assertThat(r1.qrToken()).isEqualTo(r2.qrToken());
+        }
+
+        assertThat(reservationRepository.count()).isEqualTo(1L);
+        assertThat(foodListingRepository.findById(lastBox.getId()).orElseThrow().getAvailableQty())
+                .isZero();
+    }
+
+    @Test
+    void expiryRestoresStockOnceAndIsIdempotent() {
+        FoodListing listing = saveListing("Evening Box", 3, Instant.now().plus(Duration.ofMinutes(30)));
+        User customer = userRepository.save(new User("expire@lastcrumb.test", "hash", null, UserRole.CUSTOMER));
+
+        reservationService.createReservation(customer.getId(), listing.getId(), 2, "exp-key");
+        assertThat(foodListingRepository.findById(listing.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(1);
+
+        // Move prepared_at and pickup_deadline into the past so the reservation is overdue.
+        jdbcTemplate.update(
+                "UPDATE food_listings SET prepared_at = now() - interval '3 hours', "
+                        + "pickup_deadline = now() - interval '1 minute' WHERE id = ?",
+                listing.getId());
+
+        int firstRun = expiryService.expireOverdueReservations();
+        int secondRun = expiryService.expireOverdueReservations();
+
+        assertThat(firstRun).isEqualTo(1);
+        assertThat(secondRun).isZero();
+        assertThat(foodListingRepository.findById(listing.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(3);
+    }
+
+    private FoodListing saveListing(String title, int qty, Instant deadline) {
+        FoodListing listing = new FoodListing(
+                restaurant,
+                title,
+                "Surplus food",
+                "gluten",
+                new BigDecimal("49.00"),
+                qty,
+                deadline.minus(Duration.ofHours(3)),
+                deadline);
+        return foodListingRepository.save(listing);
+    }
+}

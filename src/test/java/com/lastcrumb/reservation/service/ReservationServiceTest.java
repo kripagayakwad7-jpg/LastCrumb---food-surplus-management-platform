@@ -138,6 +138,49 @@ class ReservationServiceTest {
     }
 
     @Test
+    void createReservationReturnsWinnerWhenStockExhaustedByConcurrentIdenticalRetry() {
+        User customer = user(2L, "cust@example.com", UserRole.CUSTOMER);
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        User admin = user(99L, "admin@example.com", UserRole.ADMIN);
+        Restaurant restaurant = approvedRestaurant(5L, owner, admin, "Golden Crust");
+        FoodListing listing = listing(10L, restaurant, "Last Box", Instant.now().plus(Duration.ofHours(1)));
+        Reservation winner = new Reservation(customer, listing, 1, "winner-qr-last", "last-key", PaymentMethod.CASH);
+        ReflectionTestUtils.setField(winner, "id", 66L);
+
+        when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(2L, "last-key"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(winner));
+        when(userRepository.findById(2L)).thenReturn(Optional.of(customer));
+        when(foodListingRepository.findById(10L)).thenReturn(Optional.of(listing));
+        when(foodListingRepository.decrementStockIfAvailable(eq(10L), eq(1), any())).thenReturn(0);
+
+        ReservationResponse response = service.createReservation(2L, 10L, 1, "last-key");
+
+        assertThat(response.id()).isEqualTo(66L);
+        assertThat(response.qrToken()).isEqualTo("winner-qr-last");
+        assertThat(response.listingTitle()).isEqualTo("Last Box");
+    }
+
+    @Test
+    void createReservationThrowsConflictWhenOutOfStockAndNoIdempotencyWinner() {
+        User customer = user(2L, "cust@example.com", UserRole.CUSTOMER);
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        User admin = user(99L, "admin@example.com", UserRole.ADMIN);
+        Restaurant restaurant = approvedRestaurant(5L, owner, admin, "Golden Crust");
+        FoodListing listing = listing(10L, restaurant, "Sold Out Box", Instant.now().plus(Duration.ofHours(1)));
+
+        when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(2L, "new-key"))
+                .thenReturn(Optional.empty());
+        when(userRepository.findById(2L)).thenReturn(Optional.of(customer));
+        when(foodListingRepository.findById(10L)).thenReturn(Optional.of(listing));
+        when(foodListingRepository.decrementStockIfAvailable(eq(10L), eq(1), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> service.createReservation(2L, 10L, 1, "new-key"))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Not enough stock");
+    }
+
+    @Test
     void confirmPickupRejectsOverdueReservation() {
         User customer = user(2L, "cust@example.com", UserRole.CUSTOMER);
         User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);

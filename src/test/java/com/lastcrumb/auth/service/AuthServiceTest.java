@@ -99,4 +99,30 @@ class AuthServiceTest {
         assertThatThrownBy(() -> authService.login(new LoginRequest("gone@example.com", "strongpass1")))
                 .isInstanceOf(InvalidCredentialsException.class);
     }
+
+    @Test
+    void loginChecksPasswordBeforeRevealingBlockedAccount() {
+        User blockedUser = new User("blocked@example.com", "hashed", null, UserRole.CUSTOMER);
+        ReflectionTestUtils.setField(blockedUser, "id", 5L);
+        ReflectionTestUtils.setField(blockedUser, "blocked", true);
+        when(userRepository.findByEmailAndDeletedAtIsNull("blocked@example.com"))
+                .thenReturn(Optional.of(blockedUser));
+        when(passwordEncoder.matches("wrongpass", "hashed")).thenReturn(false);
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("blocked@example.com", "wrongpass")))
+                .isInstanceOf(InvalidCredentialsException.class);
+    }
+
+    @Test
+    void loginReturnsForbiddenForBlockedAccountOnlyAfterValidPassword() {
+        User blockedUser = new User("blocked@example.com", "hashed", null, UserRole.CUSTOMER);
+        ReflectionTestUtils.setField(blockedUser, "id", 5L);
+        ReflectionTestUtils.setField(blockedUser, "blocked", true);
+        when(userRepository.findByEmailAndDeletedAtIsNull("blocked@example.com"))
+                .thenReturn(Optional.of(blockedUser));
+        when(passwordEncoder.matches("correctpass", "hashed")).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("blocked@example.com", "correctpass")))
+                .isInstanceOf(ForbiddenOperationException.class);
+    }
 }
