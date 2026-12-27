@@ -18,9 +18,11 @@ import com.lastcrumb.common.exception.ConflictException;
 import com.lastcrumb.common.exception.ForbiddenOperationException;
 import com.lastcrumb.listing.entity.FoodListing;
 import com.lastcrumb.listing.repository.FoodListingRepository;
+import com.lastcrumb.reservation.dto.PickupVerificationResponse;
 import com.lastcrumb.reservation.dto.ReservationResponse;
 import com.lastcrumb.reservation.entity.PaymentMethod;
 import com.lastcrumb.reservation.entity.Reservation;
+import com.lastcrumb.reservation.entity.ReservationStatus;
 import com.lastcrumb.reservation.repository.ReservationRepository;
 import com.lastcrumb.restaurant.entity.Restaurant;
 import java.math.BigDecimal;
@@ -222,6 +224,67 @@ class ReservationServiceTest {
                 .hasMessageContaining("not approved");
 
         verify(reservationRepository, never()).markCompletedIfReserved(anyLong(), any());
+    }
+
+    @Test
+    void verifyPickupReturnsItemQtyAndTotalWithoutCompleting() {
+        User customer = user(2L, "cust@example.com", UserRole.CUSTOMER);
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        User admin = user(99L, "admin@example.com", UserRole.ADMIN);
+        Restaurant restaurant = approvedRestaurant(5L, owner, admin, "Golden Crust");
+        FoodListing listing = listing(10L, restaurant, "Sourdough Box", Instant.now().plus(Duration.ofHours(1)));
+        Reservation reservation = new Reservation(
+                customer, listing, 3, new BigDecimal("49.50"), "qr-verify", "key-v", PaymentMethod.CASH);
+        ReflectionTestUtils.setField(reservation, "id", 91L);
+
+        when(reservationRepository.findByQrTokenWithRestaurant("qr-verify"))
+                .thenReturn(Optional.of(reservation));
+
+        PickupVerificationResponse response = service.verifyPickup(1L, "qr-verify");
+
+        assertThat(response.reservationId()).isEqualTo(91L);
+        assertThat(response.listingTitle()).isEqualTo("Sourdough Box");
+        assertThat(response.qty()).isEqualTo(3);
+        assertThat(response.unitPrice()).isEqualByComparingTo("49.50");
+        assertThat(response.totalAmount()).isEqualByComparingTo("148.50");
+        assertThat(response.status()).isEqualTo(ReservationStatus.RESERVED);
+        verify(reservationRepository, never()).markCompletedIfReserved(anyLong(), any());
+    }
+
+    @Test
+    void verifyPickupRejectsWrongOwner() {
+        User customer = user(2L, "cust@example.com", UserRole.CUSTOMER);
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        User admin = user(99L, "admin@example.com", UserRole.ADMIN);
+        Restaurant restaurant = approvedRestaurant(5L, owner, admin, "Golden Crust");
+        FoodListing listing = listing(10L, restaurant, "Sourdough Box", Instant.now().plus(Duration.ofHours(1)));
+        Reservation reservation = new Reservation(
+                customer, listing, 1, new BigDecimal("50.00"), "qr-other", "key-o", PaymentMethod.CASH);
+
+        when(reservationRepository.findByQrTokenWithRestaurant("qr-other"))
+                .thenReturn(Optional.of(reservation));
+
+        assertThatThrownBy(() -> service.verifyPickup(888L, "qr-other"))
+                .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void verifyPickupRejectsAlreadyCompletedReservation() {
+        User customer = user(2L, "cust@example.com", UserRole.CUSTOMER);
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        User admin = user(99L, "admin@example.com", UserRole.ADMIN);
+        Restaurant restaurant = approvedRestaurant(5L, owner, admin, "Golden Crust");
+        FoodListing listing = listing(10L, restaurant, "Sourdough Box", Instant.now().plus(Duration.ofHours(1)));
+        Reservation reservation = new Reservation(
+                customer, listing, 1, new BigDecimal("50.00"), "qr-done", "key-d", PaymentMethod.CASH);
+        ReflectionTestUtils.setField(reservation, "status", ReservationStatus.COMPLETED);
+
+        when(reservationRepository.findByQrTokenWithRestaurant("qr-done"))
+                .thenReturn(Optional.of(reservation));
+
+        assertThatThrownBy(() -> service.verifyPickup(1L, "qr-done"))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("already completed");
     }
 
     @Test

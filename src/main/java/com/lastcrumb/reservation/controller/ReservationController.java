@@ -3,6 +3,7 @@ package com.lastcrumb.reservation.controller;
 import com.lastcrumb.common.security.CurrentUser;
 import com.lastcrumb.reservation.dto.ConfirmPickupRequest;
 import com.lastcrumb.reservation.dto.CreateReservationRequest;
+import com.lastcrumb.reservation.dto.PickupVerificationResponse;
 import com.lastcrumb.reservation.dto.ReservationResponse;
 import com.lastcrumb.reservation.service.ReservationService;
 import jakarta.validation.Valid;
@@ -56,6 +57,15 @@ public class ReservationController {
             @PathVariable Long id) {
         reservationService.cancelReservation(CurrentUser.userId(jwt), id);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/verify-pickup")
+    @PreAuthorize("hasRole('RESTAURANT')")
+    public ResponseEntity<PickupVerificationResponse> verifyPickup(
+            @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody ConfirmPickupRequest request) {
+        return ResponseEntity.ok(
+                reservationService.verifyPickup(CurrentUser.userId(jwt), request.qrToken()));
     }
 
     @PostMapping("/confirm-pickup")

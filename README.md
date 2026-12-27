@@ -72,7 +72,11 @@ Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-dat
 | `POST` | `/api/v1/reservations` | `CUSTOMER` | Reads customer from JWT; atomic stock decrement + `unit_price` snapshot; idempotent |
 | `GET` | `/api/v1/reservations/mine` | `CUSTOMER` | Lists caller's reservations (including active QR token) |
 | `POST` | `/api/v1/reservations/{id}/cancel` | `CUSTOMER` (owner) | `RESERVED` → `CANCELLED` before deadline; restores stock once |
-| `POST` | `/api/v1/reservations/confirm-pickup` | `RESTAURANT` (owner) | Scans `qrToken`, checks `APPROVED` + before deadline, marks `COMPLETED` / `PAID` |
+| `POST` | `/api/v1/reservations/verify-pickup` | `RESTAURANT` (owner) | Read-only QR scan preview: item, qty, `unitPrice`, `totalAmount` |
+| `POST` | `/api/v1/reservations/confirm-pickup` | `RESTAURANT` (owner) | Marks `COMPLETED` / `PAID` after collecting cash |
+
+### Postman Demo Collection
+Import [docs/lastcrumb-v1.postman_collection.json](docs/lastcrumb-v1.postman_collection.json) into Postman (uses variables only — zero real passwords or tokens).
 
 ### One-Time Local Admin Bootstrap
 Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` for **one** startup, then remove them and log in via `POST /api/v1/auth/login` (public registration always blocks `ADMIN`).

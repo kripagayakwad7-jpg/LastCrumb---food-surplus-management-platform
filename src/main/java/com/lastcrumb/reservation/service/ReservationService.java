@@ -8,6 +8,7 @@ import com.lastcrumb.common.exception.ForbiddenOperationException;
 import com.lastcrumb.common.exception.ResourceNotFoundException;
 import com.lastcrumb.listing.entity.FoodListing;
 import com.lastcrumb.listing.repository.FoodListingRepository;
+import com.lastcrumb.reservation.dto.PickupVerificationResponse;
 import com.lastcrumb.reservation.dto.ReservationResponse;
 import com.lastcrumb.reservation.entity.PaymentMethod;
 import com.lastcrumb.reservation.entity.Reservation;
@@ -201,8 +202,25 @@ public class ReservationService {
         foodListingRepository.restoreStock(listingId, qty);
     }
 
+    @Transactional(readOnly = true)
+    public PickupVerificationResponse verifyPickup(Long restaurantOwnerId, String qrToken) {
+        Instant now = Instant.now();
+        Reservation reservation = loadAndValidatePickup(restaurantOwnerId, qrToken, now);
+        return PickupVerificationResponse.from(reservation);
+    }
+
     @Transactional
     public void confirmPickup(Long restaurantOwnerId, String qrToken) {
+        Instant now = Instant.now();
+        Reservation reservation = loadAndValidatePickup(restaurantOwnerId, qrToken, now);
+
+        int updated = reservationRepository.markCompletedIfReserved(reservation.getId(), now);
+        if (updated != 1) {
+            throw new ConflictException("Reservation is already completed, cancelled, or expired");
+        }
+    }
+
+    private Reservation loadAndValidatePickup(Long restaurantOwnerId, String qrToken, Instant now) {
         Reservation reservation = reservationRepository.findByQrTokenWithRestaurant(qrToken)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation not found for QR token"));
 
@@ -214,15 +232,12 @@ public class ReservationService {
         if (restaurant.getStatus() != RestaurantStatus.APPROVED) {
             throw new ConflictException("Restaurant is not approved");
         }
-
-        Instant now = Instant.now();
         if (!reservation.getListing().getPickupDeadline().isAfter(now)) {
             throw new ConflictException("Pickup deadline has passed");
         }
-
-        int updated = reservationRepository.markCompletedIfReserved(reservation.getId(), now);
-        if (updated != 1) {
+        if (reservation.getStatus().isFinal()) {
             throw new ConflictException("Reservation is already completed, cancelled, or expired");
         }
+        return reservation;
     }
 }
