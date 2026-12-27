@@ -37,6 +37,7 @@ Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-dat
 - `V1__init.sql` — `users`, `restaurants`, `food_listings`, `reservations`, partial unique index for max 1 active reservation per customer, rolling 30-day no-show index, and state/payment consistency checks.
 - `V2__lowercase_email_constraint.sql` — normalizes emails and enforces `CHECK (email = lower(email))`.
 - `V3__add_restaurant_version.sql` — adds `version` column for optimistic locking on `restaurants`.
+- `V4__add_food_listing_version.sql` — adds `version` column so listing edits cannot overwrite concurrent reservation stock updates.
 
 ## Current API Slices
 ### Auth + JWT
@@ -56,10 +57,17 @@ Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-dat
 | `POST` | `/api/v1/restaurants/{id}/approve` | `ADMIN` | `PENDING` → `APPROVED` |
 | `POST` | `/api/v1/restaurants/{id}/reject` | `ADMIN` | `PENDING` → `REJECTED` |
 
+### Food Listings
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/listings` | `RESTAURANT` (`APPROVED` outlet) | `price >= 0`, `initialQty >= 1`, `pickupDeadline > now()` & `> preparedAt` |
+| `GET` | `/api/v1/listings/mine` | `RESTAURANT` | Lists the owner's listings with current `availableQty` and `version` |
+| `PUT` | `/api/v1/listings/{id}` | `RESTAURANT` (owner) | Requires `version`; returns `409` if stock/details changed concurrently |
+| `GET` | `/api/v1/listings?page=0&size=20` | `CUSTOMER` | Paginated browse: stock `> 0`, future deadline, `APPROVED` restaurant |
+
 ### One-Time Local Admin Bootstrap
 Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` for **one** startup, then remove them and log in via `POST /api/v1/auth/login` (public registration always blocks `ADMIN`).
 
 ## Planned Next Slices
-1. Food listing CRUD + browse endpoints
-2. Reservation endpoints (`POST`, cancel, QR pickup confirm)
-3. Soft-delete account flow & phone verification
+1. Reservation endpoints (`POST`, cancel, QR pickup confirm)
+2. Soft-delete account flow & phone verification

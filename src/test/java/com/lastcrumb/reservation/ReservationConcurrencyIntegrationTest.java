@@ -7,8 +7,10 @@ import com.lastcrumb.auth.entity.User;
 import com.lastcrumb.auth.entity.UserRole;
 import com.lastcrumb.auth.repository.UserRepository;
 import com.lastcrumb.common.exception.ConflictException;
+import com.lastcrumb.listing.dto.UpdateListingRequest;
 import com.lastcrumb.listing.entity.FoodListing;
 import com.lastcrumb.listing.repository.FoodListingRepository;
+import com.lastcrumb.listing.service.FoodListingService;
 import com.lastcrumb.reservation.dto.ReservationResponse;
 import com.lastcrumb.reservation.repository.ReservationRepository;
 import com.lastcrumb.reservation.service.ReservationExpiryService;
@@ -63,6 +65,8 @@ class ReservationConcurrencyIntegrationTest {
     private ReservationService reservationService;
     @Autowired
     private ReservationExpiryService expiryService;
+    @Autowired
+    private FoodListingService foodListingService;
     @Autowired
     private UserRepository userRepository;
     @Autowired
@@ -214,6 +218,37 @@ class ReservationConcurrencyIntegrationTest {
 
         assertThat(firstRun).isEqualTo(1);
         assertThat(secondRun).isZero();
+        assertThat(foodListingRepository.findById(listing.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(3);
+    }
+
+    @Test
+    void staleListingEditCannotOverwriteReservedStock() {
+        FoodListing listing = saveListing("Hot Box", 5, Instant.now().plus(Duration.ofHours(2)));
+        long originalVersion = listing.getVersion();
+        User customer = userRepository.save(new User("race@lastcrumb.test", "hash", null, UserRole.CUSTOMER));
+
+        reservationService.createReservation(customer.getId(), listing.getId(), 2, "race-key");
+
+        FoodListing afterReserve = foodListingRepository.findById(listing.getId()).orElseThrow();
+        assertThat(afterReserve.getAvailableQty()).isEqualTo(3);
+        assertThat(afterReserve.getVersion()).isEqualTo(originalVersion + 1);
+
+        assertThatThrownBy(() -> foodListingService.updateListing(
+                owner.getId(),
+                listing.getId(),
+                new UpdateListingRequest(
+                        originalVersion,
+                        "Hot Box",
+                        "Edited",
+                        "gluten",
+                        new BigDecimal("49.00"),
+                        5,
+                        listing.getPreparedAt(),
+                        listing.getPickupDeadline())))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("concurrently");
+
         assertThat(foodListingRepository.findById(listing.getId()).orElseThrow().getAvailableQty())
                 .isEqualTo(3);
     }
