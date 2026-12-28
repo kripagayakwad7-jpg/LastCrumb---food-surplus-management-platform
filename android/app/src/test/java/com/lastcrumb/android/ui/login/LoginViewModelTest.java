@@ -64,7 +64,7 @@ public class LoginViewModelTest {
     public void emitsAuthenticatedRoleOnSuccessfulLogin() {
         AuthRepository repo = mock(AuthRepository.class);
         doAnswer(inv -> {
-            AuthRepository.LoginCallback cb = inv.getArgument(2);
+            AuthRepository.AuthCallback cb = inv.getArgument(2);
             cb.onSuccess(UserRole.CUSTOMER, "asha@example.com");
             return null;
         }).when(repo).login(eq("asha@example.com"), eq("password123"), any());

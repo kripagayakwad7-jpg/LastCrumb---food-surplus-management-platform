@@ -1,6 +1,7 @@
 package com.lastcrumb.android.data.network;
 
 import com.lastcrumb.android.BuildConfig;
+import com.lastcrumb.android.data.session.SessionManager;
 import com.lastcrumb.android.data.storage.TokenStorage;
 import okhttp3.OkHttpClient;
 import okhttp3.logging.HttpLoggingInterceptor;
@@ -14,7 +15,9 @@ public final class ApiClient {
 
     public static AuthApi createAuthApi(TokenStorage tokenStorage) {
         OkHttpClient.Builder clientBuilder = new OkHttpClient.Builder()
-                .addInterceptor(new AuthInterceptor(tokenStorage));
+                .addInterceptor(new AuthInterceptor(tokenStorage))
+                .addInterceptor(new SessionExpirationInterceptor(
+                        tokenStorage, () -> SessionManager.getInstance().notifySessionExpired()));
 
         if (BuildConfig.DEBUG) {
             HttpLoggingInterceptor logging = new HttpLoggingInterceptor();

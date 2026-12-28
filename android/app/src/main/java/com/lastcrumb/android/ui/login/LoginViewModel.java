@@ -54,7 +54,7 @@ public class LoginViewModel extends ViewModel {
         }
 
         uiState.setValue(new LoginUiState(true, null, null));
-        authRepository.login(trimmedEmail, password, new AuthRepository.LoginCallback() {
+        authRepository.login(trimmedEmail, password, new AuthRepository.AuthCallback() {
             @Override
             public void onSuccess(UserRole role, String savedEmail) {
                 uiState.postValue(new LoginUiState(false, role, null));

@@ -3,6 +3,9 @@ package com.lastcrumb.android.ui.home;
 import android.os.Bundle;
 import androidx.annotation.StringRes;
 import androidx.appcompat.app.AppCompatActivity;
+import com.lastcrumb.android.data.network.ApiClient;
+import com.lastcrumb.android.data.repository.AuthRepository;
+import com.lastcrumb.android.data.session.SessionManager;
 import com.lastcrumb.android.data.storage.KeystoreTokenStorage;
 import com.lastcrumb.android.data.storage.TokenStorage;
 import com.lastcrumb.android.databinding.ActivityRoleHomeBinding;
@@ -25,9 +28,20 @@ public abstract class BaseRoleHomeActivity extends AppCompatActivity {
         TokenStorage tokenStorage = new KeystoreTokenStorage(this);
         if (!tokenStorage.hasValidSession(System.currentTimeMillis())) {
             tokenStorage.clear();
-            RoleNavigator.navigateToLogin(this);
+            RoleNavigator.navigateToLogin(this, true);
             return;
         }
+
+        SessionManager sessionManager = SessionManager.getInstance();
+        sessionManager.getSessionExpired().observe(this, expired -> {
+            if (Boolean.TRUE.equals(expired)) {
+                sessionManager.consumeSessionExpired();
+                RoleNavigator.navigateToLogin(this, true);
+            }
+        });
+
+        AuthRepository authRepository = new AuthRepository(ApiClient.createAuthApi(tokenStorage), tokenStorage);
+        authRepository.verifySessionInBackground();
 
         binding.tvRoleTitle.setText(titleRes());
         binding.tvRoleBody.setText(bodyRes());

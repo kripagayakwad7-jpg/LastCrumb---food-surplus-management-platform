@@ -1,11 +1,14 @@
 package com.lastcrumb.android.data.repository;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import com.google.gson.Gson;
 import com.lastcrumb.android.data.model.ApiError;
 import com.lastcrumb.android.data.model.AuthResponse;
 import com.lastcrumb.android.data.model.LoginRequest;
+import com.lastcrumb.android.data.model.RegisterRequest;
 import com.lastcrumb.android.data.model.UserRole;
+import com.lastcrumb.android.data.model.UserSummary;
 import com.lastcrumb.android.data.network.AuthApi;
 import com.lastcrumb.android.data.storage.TokenStorage;
 import java.io.IOException;
@@ -15,7 +18,7 @@ import retrofit2.Response;
 
 public class AuthRepository {
 
-    public interface LoginCallback {
+    public interface AuthCallback {
         void onSuccess(UserRole role, String email);
 
         void onError(String message);
@@ -46,8 +49,40 @@ public class AuthRepository {
         tokenStorage.clear();
     }
 
-    public void login(String email, String password, LoginCallback callback) {
-        authApi.login(new LoginRequest(email.trim(), password)).enqueue(new Callback<>() {
+    /**
+     * Triggers an authenticated check so expired or revoked JWTs are caught by
+     * SessionExpirationInterceptor (HTTP 401). Network failures leave the session intact.
+     */
+    public void verifySessionInBackground() {
+        authApi.me().enqueue(new Callback<>() {
+            @Override
+            public void onResponse(@NonNull Call<UserSummary> call, @NonNull Response<UserSummary> response) {
+                // 401 is handled centrally by SessionExpirationInterceptor.
+            }
+
+            @Override
+            public void onFailure(@NonNull Call<UserSummary> call, @NonNull Throwable t) {
+                // Ignore transient offline failures; do not wipe the saved session.
+            }
+        });
+    }
+
+    public void register(
+            String email, String password, @Nullable String phone, UserRole role, AuthCallback callback) {
+        if (role != UserRole.CUSTOMER && role != UserRole.RESTAURANT) {
+            callback.onError("Only Customer or Restaurant accounts can be created");
+            return;
+        }
+        RegisterRequest request = new RegisterRequest(email.trim(), password, phone, role);
+        enqueueAuth(authApi.register(request), callback, "Registration failed");
+    }
+
+    public void login(String email, String password, AuthCallback callback) {
+        enqueueAuth(authApi.login(new LoginRequest(email.trim(), password)), callback, "Invalid email or password");
+    }
+
+    private void enqueueAuth(Call<AuthResponse> call, AuthCallback callback, String default401Message) {
+        call.enqueue(new Callback<>() {
             @Override
             public void onResponse(@NonNull Call<AuthResponse> call, @NonNull Response<AuthResponse> response) {
                 if (response.isSuccessful() && response.body() != null && response.body().user != null) {
@@ -61,7 +96,7 @@ public class AuthRepository {
                     callback.onSuccess(body.user.role, body.user.email);
                     return;
                 }
-                callback.onError(parseErrorMessage(response));
+                callback.onError(parseErrorMessage(response, default401Message));
             }
 
             @Override
@@ -71,7 +106,7 @@ public class AuthRepository {
         });
     }
 
-    private String parseErrorMessage(Response<AuthResponse> response) {
+    private String parseErrorMessage(Response<AuthResponse> response, String default401Message) {
         if (response.errorBody() != null) {
             try {
                 String raw = response.errorBody().string();
@@ -84,7 +119,7 @@ public class AuthRepository {
             }
         }
         return response.code() == 401
-                ? "Invalid email or password"
-                : "Sign in failed (HTTP " + response.code() + ")";
+                ? default401Message
+                : "Request failed (HTTP " + response.code() + ")";
     }
 }
