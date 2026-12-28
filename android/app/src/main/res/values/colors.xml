@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="lastcrumb_green">#1B5E20</color>
+    <color name="lastcrumb_green_dark">#0F3D14</color>
+    <color name="lastcrumb_cream">#F6F8F5</color>
+    <color name="lastcrumb_text">#1E2421</color>
+    <color name="lastcrumb_muted">#5C6862</color>
+    <color name="lastcrumb_error">#B3261E</color>
+</resources>

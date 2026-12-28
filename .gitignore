@@ -18,6 +18,10 @@ build/
 application-local.yml
 application-local.properties
 run-local.ps1
+android/local.properties
+android/.gradle/
+android/app/build/
+android/build/
 *.pem
 *.key
 *.jks
