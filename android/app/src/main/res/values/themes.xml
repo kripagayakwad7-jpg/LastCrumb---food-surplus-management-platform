@@ -1,9 +1,105 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.LastCrumb" parent="Theme.Material3.Light.NoActionBar">
-        <item name="colorPrimary">@color/lastcrumb_green</item>
-        <item name="colorPrimaryDark">@color/lastcrumb_green_dark</item>
-        <item name="android:statusBarColor">@color/lastcrumb_green_dark</item>
-        <item name="android:windowBackground">@color/lastcrumb_cream</item>
+        <item name="colorPrimary">@color/lc_terracotta</item>
+        <item name="colorPrimaryDark">@color/lc_terracotta_dark</item>
+        <item name="colorOnPrimary">@color/lc_text_on_primary</item>
+        <item name="colorSecondary">@color/lc_text_primary</item>
+        <item name="colorOnSecondary">@color/lc_text_on_primary</item>
+        <item name="colorSurface">@color/lc_bg</item>
+        <item name="colorOnSurface">@color/lc_text_primary</item>
+        <item name="colorOutline">@color/lc_outline</item>
+        <item name="android:windowBackground">@color/lc_bg</item>
+        <item name="android:statusBarColor">@color/lc_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="fontFamily">sans-serif</item>
+    </style>
+
+    <!-- Typography -->
+    <style name="TextAppearance.LastCrumb.Brand" parent="TextAppearance.Material3.LabelLarge">
+        <item name="android:textColor">@color/lc_terracotta</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="TextAppearance.LastCrumb.Hero" parent="TextAppearance.Material3.DisplaySmall">
+        <item name="android:textColor">@color/lc_text_primary</item>
+        <item name="android:textSize">34sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:lineSpacingMultiplier">1.05</item>
+    </style>
+
+    <style name="TextAppearance.LastCrumb.SectionTitle" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textColor">@color/lc_text_primary</item>
+        <item name="android:textSize">22sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="TextAppearance.LastCrumb.CardTitle" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:textColor">@color/lc_text_primary</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="TextAppearance.LastCrumb.BodyMuted" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textColor">@color/lc_text_secondary</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <!-- Buttons -->
+    <style name="Widget.LastCrumb.Button.Primary" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/lc_terracotta</item>
+        <item name="android:textColor">@color/lc_text_on_primary</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">54dp</item>
+        <item name="cornerRadius">14dp</item>
+    </style>
+
+    <style name="Widget.LastCrumb.Button.Secondary" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/lc_text_primary</item>
+        <item name="android:textColor">@color/lc_text_on_primary</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">54dp</item>
+        <item name="cornerRadius">14dp</item>
+    </style>
+
+    <style name="Widget.LastCrumb.Button.Text" parent="Widget.Material3.Button.TextButton">
+        <item name="android:textColor">@color/lc_terracotta</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Widget.LastCrumb.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:textColor">@color/lc_text_primary</item>
+        <item name="strokeColor">@color/lc_outline</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="cornerRadius">14dp</item>
+    </style>
+
+    <!-- Text Inputs -->
+    <style name="Widget.LastCrumb.TextInput" parent="Widget.Material3.TextInputLayout.OutlinedBox">
+        <item name="boxBackgroundColor">@color/lc_surface_variant</item>
+        <item name="boxCornerRadiusTopStart">14dp</item>
+        <item name="boxCornerRadiusTopEnd">14dp</item>
+        <item name="boxCornerRadiusBottomStart">14dp</item>
+        <item name="boxCornerRadiusBottomEnd">14dp</item>
+        <item name="boxStrokeColor">@color/lc_terracotta</item>
+        <item name="boxStrokeWidth">0dp</item>
+        <item name="boxStrokeWidthFocused">1.5dp</item>
+    </style>
+
+    <!-- Cards -->
+    <style name="Widget.LastCrumb.Card" parent="Widget.Material3.CardView.Elevated">
+        <item name="cardCornerRadius">16dp</item>
+        <item name="cardElevation">0dp</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="strokeColor">@color/lc_outline</item>
+        <item name="cardBackgroundColor">@color/lc_bg</item>
     </style>
 </resources>

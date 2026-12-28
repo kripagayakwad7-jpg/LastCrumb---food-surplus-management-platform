@@ -4,27 +4,37 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/lc_bg"
     android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvBrand"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/app_name"
+        android:textAppearance="@style/TextAppearance.LastCrumb.Brand"
+        app:layout_constraintBottom_toTopOf="@id/tvRoleTitle"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintVertical_chainStyle="packed" />
 
     <TextView
         android:id="@+id/tvRoleTitle"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:textColor="@color/lastcrumb_green"
-        android:textSize="28sp"
-        android:textStyle="bold"
+        android:layout_marginTop="8dp"
+        android:textAppearance="@style/TextAppearance.LastCrumb.Hero"
         app:layout_constraintBottom_toTopOf="@id/tvUserEmail"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintVertical_chainStyle="packed" />
+        app:layout_constraintTop_toBottomOf="@id/tvBrand" />
 
     <TextView
         android:id="@+id/tvUserEmail"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:textColor="@color/lastcrumb_text"
+        android:textColor="@color/lc_text_primary"
         android:textSize="16sp"
         app:layout_constraintBottom_toTopOf="@id/tvRoleBody"
         app:layout_constraintEnd_toEndOf="parent"
@@ -35,9 +45,8 @@
         android:id="@+id/tvRoleBody"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:textColor="@color/lastcrumb_muted"
-        android:textSize="15sp"
+        android:layout_marginTop="12dp"
+        android:textAppearance="@style/TextAppearance.LastCrumb.BodyMuted"
         app:layout_constraintBottom_toTopOf="@id/btnSignOut"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -45,7 +54,7 @@
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btnSignOut"
-        style="@style/Widget.Material3.Button.OutlinedButton"
+        style="@style/Widget.LastCrumb.Button.Outlined"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginTop="32dp"

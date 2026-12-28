@@ -1,19 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LastCrumb</string>
-    <string name="login_subtitle">Save surplus food before closing time</string>
+    <string name="login_headline">Good food.\nBetter price.\nBefore closing.</string>
+    <string name="login_subtitle">Reserve now, pay cash at pickup.</string>
     <string name="email_hint">Email</string>
     <string name="password_hint">Password</string>
     <string name="sign_in">Sign in</string>
     <string name="sign_out">Sign out</string>
-    <string name="create_account">Create account</string>
+    <string name="create_account">Get started</string>
     <string name="already_have_account">Already have an account? Sign in</string>
-    <string name="register_subtitle">Join as a Customer or Restaurant owner</string>
+    <string name="register_headline">Join LastCrumb</string>
+    <string name="register_subtitle">Create your Customer or Restaurant account.</string>
     <string name="phone_optional_hint">Phone (optional)</string>
     <string name="role_customer">Customer</string>
     <string name="role_restaurant">Restaurant</string>
     <string name="session_expired_message">Your session expired. Please sign in again.</string>
-    <string name="customer_home_title">Customer Home</string>
+    <string name="customer_home_title">More today</string>
+    <string name="customer_home_subtitle">Food you can pick up today</string>
+    <string name="customer_empty_title">No surplus food right now</string>
+    <string name="customer_empty_body">Check back closer to closing time for fresh discounted boxes.</string>
+    <string name="customer_error_retry">Try again</string>
+    <string name="reserve_label">Reserve</string>
+    <string name="refresh_label">Refresh</string>
     <string name="customer_home_body">Browse nearby surplus listings and manage your pickup QR codes here (next slice).</string>
     <string name="restaurant_home_title">Restaurant Home</string>
     <string name="restaurant_home_body">Manage your outlet, post surplus boxes, and scan customer QR codes here (next slice).</string>
