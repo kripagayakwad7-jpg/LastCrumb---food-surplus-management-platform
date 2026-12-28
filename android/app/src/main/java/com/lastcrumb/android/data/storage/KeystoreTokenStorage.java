@@ -17,7 +17,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /**
  * Encrypts the JWT at rest using Android Keystore (AES-256-GCM) with zero plaintext fallback.
- * Avoids deprecated EncryptedSharedPreferences while working across API 24+.
+ * Avoids deprecated EncryptedSharedPreferences while working across API 26+.
  */
 public class KeystoreTokenStorage implements TokenStorage {
 
