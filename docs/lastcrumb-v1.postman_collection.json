@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "LastCrumb v1 — Mentor Demo Flow",
-    "description": "End-to-end LastCrumb v1 backend flow (register/login, restaurant approval, food listings, reserve with idempotency, verify-pickup QR preview, collect cash, confirm-pickup, negative ownership/double-confirm checks). Fill password variables in Postman before running — no real passwords or tokens are stored here.",
+    "description": "Re-runnable end-to-end LastCrumb v1 demo collection. Fill password variables in Postman before running (no real passwords or tokens are stored here). Run top-to-bottom in Collection Runner.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -14,22 +14,28 @@
     { "key": "otherOwnerPassword", "value": "" },
     { "key": "customerEmail", "value": "demo.customer@example.com" },
     { "key": "customerPassword", "value": "" },
+    { "key": "resubmitOwnerEmail", "value": "" },
+    { "key": "resubmitOwnerPassword", "value": "" },
     { "key": "adminToken", "value": "" },
     { "key": "ownerToken", "value": "" },
     { "key": "otherOwnerToken", "value": "" },
     { "key": "customerToken", "value": "" },
+    { "key": "resubmitOwnerToken", "value": "" },
     { "key": "restaurantId", "value": "" },
+    { "key": "resubmitRestaurantId", "value": "" },
     { "key": "listingId", "value": "" },
     { "key": "listingVersion", "value": "0" },
     { "key": "reservationId", "value": "" },
+    { "key": "cancelReservationId", "value": "" },
     { "key": "qrToken", "value": "" },
-    { "key": "idempotencyKey", "value": "demo-res-key-1" },
-    { "key": "preparedAt", "value": "2026-12-27T14:00:00Z" },
-    { "key": "pickupDeadline", "value": "2026-12-27T18:00:00Z" }
+    { "key": "idempotencyKey", "value": "" },
+    { "key": "cancelIdempotencyKey", "value": "" },
+    { "key": "preparedAt", "value": "" },
+    { "key": "pickupDeadline", "value": "" }
   ],
   "item": [
     {
-      "name": "1. Auth",
+      "name": "1. Auth (Re-runnable)",
       "item": [
         {
           "name": "Admin Login (bootstrapped via env vars)",
@@ -39,6 +45,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('Admin login 200', () => pm.response.to.have.status(200));",
                   "const json = pm.response.json();",
                   "if (json.accessToken) pm.collectionVariables.set('adminToken', json.accessToken);"
                 ]
@@ -56,15 +63,17 @@
           }
         },
         {
-          "name": "Register Restaurant Owner",
+          "name": "Register Restaurant Owner (201 or 409 on rerun)",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const json = pm.response.json();",
-                  "if (json.accessToken) pm.collectionVariables.set('ownerToken', json.accessToken);"
+                  "pm.test('Owner register 201 or 409', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));",
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set('ownerToken', pm.response.json().accessToken);",
+                  "}"
                 ]
               }
             }
@@ -80,15 +89,41 @@
           }
         },
         {
-          "name": "Register Second Restaurant Owner (for 403 check)",
+          "name": "Login Restaurant Owner",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const json = pm.response.json();",
-                  "if (json.accessToken) pm.collectionVariables.set('otherOwnerToken', json.accessToken);"
+                  "pm.test('Owner login 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('ownerToken', pm.response.json().accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{ownerEmail}}\",\n  \"password\": \"{{ownerPassword}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Register Second Restaurant Owner (201 or 409 on rerun)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Other owner register 201 or 409', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));",
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set('otherOwnerToken', pm.response.json().accessToken);",
+                  "}"
                 ]
               }
             }
@@ -104,15 +139,41 @@
           }
         },
         {
-          "name": "Register Customer",
+          "name": "Login Second Restaurant Owner",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const json = pm.response.json();",
-                  "if (json.accessToken) pm.collectionVariables.set('customerToken', json.accessToken);"
+                  "pm.test('Other owner login 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('otherOwnerToken', pm.response.json().accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{otherOwnerEmail}}\",\n  \"password\": \"{{otherOwnerPassword}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Register Customer (201 or 409 on rerun)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Customer register 201 or 409', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));",
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set('customerToken', pm.response.json().accessToken);",
+                  "}"
                 ]
               }
             }
@@ -128,7 +189,42 @@
           }
         },
         {
+          "name": "Login Customer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Customer login 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('customerToken', pm.response.json().accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"{{customerPassword}}\"\n}"
+            }
+          }
+        },
+        {
           "name": "Get Current User (/me)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Me returns 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "GET",
             "auth": {
@@ -141,18 +237,22 @@
       ]
     },
     {
-      "name": "2. Restaurants",
+      "name": "2. Restaurants (Main Approval Flow)",
       "item": [
         {
-          "name": "Owner Submits Outlet (PENDING)",
+          "name": "Owner Submits Outlet (201 PENDING or 409 on rerun)",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const json = pm.response.json();",
-                  "if (json.id) pm.collectionVariables.set('restaurantId', json.id);"
+                  "pm.test('Outlet submit 201 or 409', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));",
+                  "if (pm.response.code === 201) {",
+                  "  const json = pm.response.json();",
+                  "  pm.collectionVariables.set('restaurantId', json.id);",
+                  "  pm.expect(json.status).to.eql('PENDING');",
+                  "}"
                 ]
               }
             }
@@ -172,7 +272,64 @@
           }
         },
         {
+          "name": "Owner Views Own Outlet (captures restaurantId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Owner outlets 200', () => pm.response.to.have.status(200));",
+                  "const list = pm.response.json();",
+                  "if (list.length > 0) pm.collectionVariables.set('restaurantId', list[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{ownerToken}}", "type": "string" }]
+            },
+            "url": "{{baseUrl}}/api/v1/restaurants/me"
+          }
+        },
+        {
+          "name": "Owner Tries Self-Approve (Expect 403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Owner cannot self-approve (403)', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{ownerToken}}", "type": "string" }]
+            },
+            "url": "{{baseUrl}}/api/v1/restaurants/{{restaurantId}}/approve"
+          }
+        },
+        {
           "name": "Admin Lists Pending Outlets",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Admin list 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "GET",
             "auth": {
@@ -183,7 +340,19 @@
           }
         },
         {
-          "name": "Admin Approves Outlet (APPROVED)",
+          "name": "Admin Approves Outlet (200 or 409 if already approved)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Admin approve 200 or 409', () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));",
+                  "if (pm.response.code === 200) pm.expect(pm.response.json().status).to.eql('APPROVED');"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "auth": {
@@ -194,41 +363,30 @@
           }
         },
         {
-          "name": "Admin Rejects Outlet (REJECTED)",
+          "name": "Owner Tries Second Outlet (Expect 409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Second outlet blocked (409)', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
-            "auth": {
-              "type": "bearer",
-              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
-            },
-            "url": "{{baseUrl}}/api/v1/restaurants/{{restaurantId}}/reject"
-          }
-        },
-        {
-          "name": "Owner Resubmits Rejected Outlet (PENDING)",
-          "request": {
-            "method": "PUT",
             "auth": {
               "type": "bearer",
               "bearer": [{ "key": "token", "value": "{{ownerToken}}", "type": "string" }]
             },
             "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "url": "{{baseUrl}}/api/v1/restaurants/{{restaurantId}}/resubmit",
+            "url": "{{baseUrl}}/api/v1/restaurants",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Sunrise Bakery (Updated)\",\n  \"address\": \"12 MG Road, Aurangabad\"\n}"
+              "raw": "{\n  \"name\": \"Second Branch\",\n  \"address\": \"99 Other Street\"\n}"
             }
-          }
-        },
-        {
-          "name": "Owner Views Own Outlet",
-          "request": {
-            "method": "GET",
-            "auth": {
-              "type": "bearer",
-              "bearer": [{ "key": "token", "value": "{{ownerToken}}", "type": "string" }]
-            },
-            "url": "{{baseUrl}}/api/v1/restaurants/me"
           }
         }
       ]
@@ -237,16 +395,28 @@
       "name": "3. Food Listings",
       "item": [
         {
-          "name": "Owner Creates Listing (update preparedAt/pickupDeadline)",
+          "name": "Owner Creates Listing",
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const now = Date.now();",
+                  "pm.collectionVariables.set('preparedAt', new Date(now - 3600000).toISOString());",
+                  "pm.collectionVariables.set('pickupDeadline', new Date(now + 4 * 3600000).toISOString());"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('Create listing 201', () => pm.response.to.have.status(201));",
                   "const json = pm.response.json();",
-                  "if (json.id) pm.collectionVariables.set('listingId', json.id);",
-                  "if (json.version !== undefined) pm.collectionVariables.set('listingVersion', json.version);"
+                  "pm.collectionVariables.set('listingId', json.id);",
+                  "pm.collectionVariables.set('listingVersion', json.version);"
                 ]
               }
             }
@@ -267,6 +437,17 @@
         },
         {
           "name": "Owner Lists Own Listings",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Owner listings 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "GET",
             "auth": {
@@ -278,6 +459,17 @@
         },
         {
           "name": "Customer Browses Active Listings (paginated)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Customer browse 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "GET",
             "auth": {
@@ -289,6 +481,18 @@
         },
         {
           "name": "Owner Updates Listing (version checked)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Update listing 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('listingVersion', pm.response.json().version);"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "PUT",
             "auth": {
@@ -309,16 +513,27 @@
       "name": "4. Reservations & QR Pickup Flow",
       "item": [
         {
-          "name": "Customer Reserves Listing (201)",
+          "name": "Customer Reserves Listing (201, fresh idempotencyKey)",
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = 'demo-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);",
+                  "pm.collectionVariables.set('idempotencyKey', key);"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('Reserve 201', () => pm.response.to.have.status(201));",
                   "const json = pm.response.json();",
-                  "if (json.id) pm.collectionVariables.set('reservationId', json.id);",
-                  "if (json.qrToken) pm.collectionVariables.set('qrToken', json.qrToken);"
+                  "pm.collectionVariables.set('reservationId', json.id);",
+                  "pm.collectionVariables.set('qrToken', json.qrToken);"
                 ]
               }
             }
@@ -339,6 +554,20 @@
         },
         {
           "name": "Repeat Same Reserve With Same idempotencyKey (same reservation)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Idempotent repeat 201', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.test('Same reservation ID', () => pm.expect(String(json.id)).to.eql(String(pm.collectionVariables.get('reservationId'))));",
+                  "pm.test('Same qrToken', () => pm.expect(json.qrToken).to.eql(pm.collectionVariables.get('qrToken')));"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "auth": {
@@ -355,6 +584,17 @@
         },
         {
           "name": "Customer Views Own Reservations",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('My reservations 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "GET",
             "auth": {
@@ -366,6 +606,17 @@
         },
         {
           "name": "Wrong Restaurant Tries to Confirm Pickup (Expect 403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Wrong owner blocked (403)', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "auth": {
@@ -381,7 +632,21 @@
           }
         },
         {
-          "name": "Owner Scans QR — Verify Pickup & Cash Total (200, no state change)",
+          "name": "Owner Scans QR — Verify Pickup & Cash Total (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Verify pickup 200', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test('Still RESERVED', () => pm.expect(json.status).to.eql('RESERVED'));",
+                  "pm.test('Total is 90.00', () => pm.expect(Number(json.totalAmount)).to.eql(90));"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "auth": {
@@ -398,6 +663,17 @@
         },
         {
           "name": "Owner Confirms Cash Collected (Expect 204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Confirm pickup 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "auth": {
@@ -414,6 +690,17 @@
         },
         {
           "name": "Owner Confirms Same QR Again (Expect 409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Double confirm blocked (409)', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "auth": {
@@ -429,14 +716,205 @@
           }
         },
         {
-          "name": "Customer Cancels Active Reservation (204 before deadline)",
+          "name": "Customer Reserves New Order for Cancel Test (201)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = 'cancel-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);",
+                  "pm.collectionVariables.set('cancelIdempotencyKey', key);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Reserve for cancel 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('cancelReservationId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "auth": {
               "type": "bearer",
               "bearer": [{ "key": "token", "value": "{{customerToken}}", "type": "string" }]
             },
-            "url": "{{baseUrl}}/api/v1/reservations/{{reservationId}}/cancel"
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/reservations",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"listingId\": {{listingId}},\n  \"qty\": 1,\n  \"idempotencyKey\": \"{{cancelIdempotencyKey}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Customer Cancels Active Reservation (Expect 204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Cancel active reservation 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{customerToken}}", "type": "string" }]
+            },
+            "url": "{{baseUrl}}/api/v1/reservations/{{cancelReservationId}}/cancel"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Reject & Resubmit Flow (Separate Owner)",
+      "item": [
+        {
+          "name": "Register Separate Owner for Reject/Resubmit",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('resubmitOwnerEmail', 'resubmit.' + Date.now() + '@example.com');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Resubmit owner register 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('resubmitOwnerToken', pm.response.json().accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{resubmitOwnerEmail}}\",\n  \"password\": \"{{resubmitOwnerPassword}}\",\n  \"role\": \"RESTAURANT\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Separate Owner Submits Outlet (PENDING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Submit outlet 201', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('resubmitRestaurantId', json.id);",
+                  "pm.expect(json.status).to.eql('PENDING');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{resubmitOwnerToken}}", "type": "string" }]
+            },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/restaurants",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Needs Fix Cafe\",\n  \"address\": \"Incomplete Address\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Admin Rejects Outlet (REJECTED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Admin reject 200', () => pm.response.to.have.status(200));",
+                  "pm.expect(pm.response.json().status).to.eql('REJECTED');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "url": "{{baseUrl}}/api/v1/restaurants/{{resubmitRestaurantId}}/reject"
+          }
+        },
+        {
+          "name": "Separate Owner Resubmits Corrected Outlet (PENDING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Resubmit 200', () => pm.response.to.have.status(200));",
+                  "pm.expect(pm.response.json().status).to.eql('PENDING');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{resubmitOwnerToken}}", "type": "string" }]
+            },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/restaurants/{{resubmitRestaurantId}}/resubmit",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Fixed Cafe\",\n  \"address\": \"45 Complete Road, Aurangabad\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Admin Approves Resubmitted Outlet (APPROVED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Approve resubmitted 200', () => pm.response.to.have.status(200));",
+                  "pm.expect(pm.response.json().status).to.eql('APPROVED');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "url": "{{baseUrl}}/api/v1/restaurants/{{resubmitRestaurantId}}/approve"
           }
         }
       ]
