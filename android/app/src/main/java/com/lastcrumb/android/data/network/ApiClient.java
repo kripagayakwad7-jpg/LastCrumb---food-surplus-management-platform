@@ -14,6 +14,14 @@ public final class ApiClient {
     }
 
     public static AuthApi createAuthApi(TokenStorage tokenStorage) {
+        return createRetrofit(tokenStorage).create(AuthApi.class);
+    }
+
+    public static ListingApi createListingApi(TokenStorage tokenStorage) {
+        return createRetrofit(tokenStorage).create(ListingApi.class);
+    }
+
+    private static Retrofit createRetrofit(TokenStorage tokenStorage) {
         OkHttpClient.Builder clientBuilder = new OkHttpClient.Builder()
                 .addInterceptor(new AuthInterceptor(tokenStorage))
                 .addInterceptor(new SessionExpirationInterceptor(
@@ -26,12 +34,10 @@ public final class ApiClient {
             clientBuilder.addInterceptor(logging);
         }
 
-        Retrofit retrofit = new Retrofit.Builder()
+        return new Retrofit.Builder()
                 .baseUrl(BuildConfig.BASE_URL)
                 .client(clientBuilder.build())
                 .addConverterFactory(GsonConverterFactory.create())
                 .build();
-
-        return retrofit.create(AuthApi.class);
     }
 }
