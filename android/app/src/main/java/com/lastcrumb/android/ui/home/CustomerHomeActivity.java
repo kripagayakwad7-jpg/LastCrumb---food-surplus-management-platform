@@ -1,13 +1,13 @@
 package com.lastcrumb.android.ui.home;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
-import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import com.lastcrumb.android.data.network.ApiClient;
-import com.lastcrumb.android.data.repository.ListingRepository;
+import com.lastcrumb.android.data.repository.RestaurantRepository;
 import com.lastcrumb.android.data.session.SessionManager;
 import com.lastcrumb.android.data.storage.KeystoreTokenStorage;
 import com.lastcrumb.android.data.storage.TokenStorage;
@@ -40,16 +40,21 @@ public class CustomerHomeActivity extends AppCompatActivity {
             }
         });
 
-        ListingAdapter adapter = new ListingAdapter(listing ->
-                Toast.makeText(
-                        this,
-                        listing.title + " — detail & reserve coming in Step 3",
-                        Toast.LENGTH_SHORT).show());
+        RestaurantAdapter adapter = new RestaurantAdapter(restaurant -> {
+            Intent intent = new Intent(this, RestaurantMenuActivity.class);
+            intent.putExtra(RestaurantMenuActivity.EXTRA_RESTAURANT_ID, restaurant.id);
+            intent.putExtra(RestaurantMenuActivity.EXTRA_RESTAURANT_NAME, restaurant.name);
+            intent.putExtra(RestaurantMenuActivity.EXTRA_RESTAURANT_ADDRESS, restaurant.address);
+            intent.putExtra(
+                    RestaurantMenuActivity.EXTRA_AVAILABILITY_STATUS,
+                    restaurant.availabilityStatus == null ? "CLOSED" : restaurant.availabilityStatus.name());
+            startActivity(intent);
+        });
 
         binding.rvListings.setLayoutManager(new LinearLayoutManager(this));
         binding.rvListings.setAdapter(adapter);
 
-        ListingRepository repository = new ListingRepository(ApiClient.createListingApi(tokenStorage));
+        RestaurantRepository repository = new RestaurantRepository(ApiClient.createRestaurantApi(tokenStorage));
         viewModel = new ViewModelProvider(this, new CustomerHomeViewModelFactory(repository))
                 .get(CustomerHomeViewModel.class);
 
@@ -65,17 +70,17 @@ public class CustomerHomeActivity extends AppCompatActivity {
                 binding.tvErrorMessage.setText(state.errorMessage);
             }
             if (showList) {
-                adapter.submitList(state.listings);
+                adapter.submitList(state.restaurants);
             }
         });
 
-        binding.btnRefresh.setOnClickListener(v -> viewModel.loadListings());
-        binding.btnRetry.setOnClickListener(v -> viewModel.loadListings());
+        binding.btnRefresh.setOnClickListener(v -> viewModel.loadRestaurants());
+        binding.btnRetry.setOnClickListener(v -> viewModel.loadRestaurants());
         binding.btnSignOut.setOnClickListener(v -> {
             tokenStorage.clear();
             RoleNavigator.navigateToLogin(this);
         });
 
-        viewModel.loadListings();
+        viewModel.loadRestaurants();
     }
 }

@@ -6,14 +6,13 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule;
-import com.lastcrumb.android.data.model.Listing;
-import com.lastcrumb.android.data.repository.ListingRepository;
-import java.math.BigDecimal;
+import com.lastcrumb.android.data.model.AvailabilityStatus;
+import com.lastcrumb.android.data.model.RestaurantBrowseItem;
+import com.lastcrumb.android.data.repository.RestaurantRepository;
 import java.util.Collections;
 import java.util.List;
 import org.junit.Rule;
@@ -25,43 +24,43 @@ public class CustomerHomeViewModelTest {
     public InstantTaskExecutorRule instantRule = new InstantTaskExecutorRule();
 
     @Test
-    public void emitsListingsOnSuccess() {
-        ListingRepository repo = mock(ListingRepository.class);
-        Listing item = new Listing();
+    public void emitsRestaurantsOnSuccess() {
+        RestaurantRepository repo = mock(RestaurantRepository.class);
+        RestaurantBrowseItem item = new RestaurantBrowseItem();
         item.id = 1L;
-        item.title = "Veg Thali";
-        item.price = new BigDecimal("60.00");
-        item.availableQty = 5;
+        item.name = "Annapurna Kitchen";
+        item.availabilityStatus = AvailabilityStatus.OPEN;
+        item.availableCount = 4;
 
         doAnswer(inv -> {
-            ListingRepository.ListingsCallback cb = inv.getArgument(2);
+            RestaurantRepository.RestaurantsCallback cb = inv.getArgument(0);
             cb.onSuccess(List.of(item));
             return null;
-        }).when(repo).loadListings(eq(0), eq(20), any());
+        }).when(repo).browseRestaurants(any());
 
         CustomerHomeViewModel vm = new CustomerHomeViewModel(repo);
-        vm.loadListings();
+        vm.loadRestaurants();
 
         CustomerHomeViewModel.UiState state = vm.getUiState().getValue();
         assertNotNull(state);
         assertFalse(state.loading);
         assertFalse(state.isEmpty());
         assertNull(state.errorMessage);
-        assertEquals(1, state.listings.size());
-        assertEquals("Veg Thali", state.listings.get(0).title);
+        assertEquals(1, state.restaurants.size());
+        assertEquals("Annapurna Kitchen", state.restaurants.get(0).name);
     }
 
     @Test
-    public void emitsEmptyStateWhenNoListingsReturned() {
-        ListingRepository repo = mock(ListingRepository.class);
+    public void emitsEmptyStateWhenNoRestaurantsReturned() {
+        RestaurantRepository repo = mock(RestaurantRepository.class);
         doAnswer(inv -> {
-            ListingRepository.ListingsCallback cb = inv.getArgument(2);
+            RestaurantRepository.RestaurantsCallback cb = inv.getArgument(0);
             cb.onSuccess(Collections.emptyList());
             return null;
-        }).when(repo).loadListings(eq(0), eq(20), any());
+        }).when(repo).browseRestaurants(any());
 
         CustomerHomeViewModel vm = new CustomerHomeViewModel(repo);
-        vm.loadListings();
+        vm.loadRestaurants();
 
         CustomerHomeViewModel.UiState state = vm.getUiState().getValue();
         assertNotNull(state);
@@ -72,15 +71,15 @@ public class CustomerHomeViewModelTest {
 
     @Test
     public void emitsErrorStateOnFailure() {
-        ListingRepository repo = mock(ListingRepository.class);
+        RestaurantRepository repo = mock(RestaurantRepository.class);
         doAnswer(inv -> {
-            ListingRepository.ListingsCallback cb = inv.getArgument(2);
+            RestaurantRepository.RestaurantsCallback cb = inv.getArgument(0);
             cb.onError("Cannot reach server. Check your connection and try again.");
             return null;
-        }).when(repo).loadListings(eq(0), eq(20), any());
+        }).when(repo).browseRestaurants(any());
 
         CustomerHomeViewModel vm = new CustomerHomeViewModel(repo);
-        vm.loadListings();
+        vm.loadRestaurants();
 
         CustomerHomeViewModel.UiState state = vm.getUiState().getValue();
         assertNotNull(state);

@@ -21,6 +21,10 @@ public final class ApiClient {
         return createRetrofit(tokenStorage).create(ListingApi.class);
     }
 
+    public static RestaurantApi createRestaurantApi(TokenStorage tokenStorage) {
+        return createRetrofit(tokenStorage).create(RestaurantApi.class);
+    }
+
     private static Retrofit createRetrofit(TokenStorage tokenStorage) {
         OkHttpClient.Builder clientBuilder = new OkHttpClient.Builder()
                 .addInterceptor(new AuthInterceptor(tokenStorage))

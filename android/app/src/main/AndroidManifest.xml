@@ -30,6 +30,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".ui.home.RestaurantMenuActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ui.home.RestaurantHomeActivity"
             android:exported="false" />
 
