@@ -20,6 +20,7 @@ Spring Boot **does not load `.env` files automatically**. Set these variables in
 | `JWT_ACCESS_TOKEN_MINUTES` | `60` | Optional (default `60`) |
 | `ADMIN_EMAIL` | *(optional)* | One-time admin bootstrap email (unset after first run) |
 | `ADMIN_PASSWORD` | *(optional)* | One-time admin bootstrap password, 8–72 chars (unset after first run) |
+| `DEV_SEED_PASSWORD` | *(optional, `dev` profile only)* | Password for the 10 seeded demo outlets & admin (8–72 chars) |
 
 ### Run Locally (PowerShell)
 ```powershell
@@ -56,6 +57,7 @@ Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-dat
 | `PUT` | `/api/v1/restaurants/{id}/resubmit` | `RESTAURANT` (owner) | Moves `REJECTED` → `PENDING` with corrected `name` and `address` |
 | `GET` | `/api/v1/restaurants/me` | `RESTAURANT` | Lists the owner's outlet(s) |
 | `GET` | `/api/v1/restaurants/browse` | `CUSTOMER` | Lists `APPROVED` outlets with `CLOSED` / `SOLD_OUT` / `OPEN` (using `Asia/Kolkata`) and `availableCount` |
+| `GET` | `/api/v1/restaurants/{id}/listings` | `CUSTOMER` | Lists a restaurant's menu (future deadline, includes sold-out items) |
 | `GET` | `/api/v1/restaurants?status=PENDING` | `ADMIN` | Lists outlets by status (defaults to `PENDING`) |
 | `POST` | `/api/v1/restaurants/{id}/approve` | `ADMIN` | `PENDING` → `APPROVED` |
 | `POST` | `/api/v1/restaurants/{id}/reject` | `ADMIN` | `PENDING` → `REJECTED` |
@@ -79,6 +81,14 @@ Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-dat
 
 ### Postman Demo Collection
 Import [docs/lastcrumb-v1.postman_collection.json](docs/lastcrumb-v1.postman_collection.json) into Postman (uses variables only — zero real passwords or tokens).
+
+### Dev-Profile Dummy Data Seeder
+Runs **only** when `--spring.profiles.active=dev` and `DEV_SEED_PASSWORD` are set (never in Flyway or production):
+```powershell
+$env:DEV_SEED_PASSWORD = "YOUR_LOCAL_DEMO_PASSWORD"
+.\gradlew.bat bootRun --args="--spring.profiles.active=dev"
+```
+Seeds 10 approved Aurangabad outlets (5 `OPEN`, 3 `SOLD_OUT`, 2 `CLOSED`) with 3–4 items each, skipping duplicates and refreshing hours/deadlines relative to `now` on every restart.
 
 ### One-Time Local Admin Bootstrap
 Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` for **one** startup, then remove them and log in via `POST /api/v1/auth/login` (public registration always blocks `ADMIN`).

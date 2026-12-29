@@ -18,6 +18,8 @@ spring:
     locations: classpath:db/migration
 
 lastcrumb:
+  dev-seed:
+    password: ${DEV_SEED_PASSWORD:}
   bootstrap:
     admin:
       email: ${ADMIN_EMAIL:}

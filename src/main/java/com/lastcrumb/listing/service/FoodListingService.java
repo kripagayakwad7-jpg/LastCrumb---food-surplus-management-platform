@@ -86,6 +86,18 @@ public class FoodListingService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<ListingResponse> getRestaurantMenu(Long customerId, Long restaurantId) {
+        requireActiveUserWithRole(customerId, UserRole.CUSTOMER, "Only customer accounts can view a restaurant menu");
+        Restaurant restaurant = restaurantRepository.findById(restaurantId)
+                .filter(r -> r.getStatus() == RestaurantStatus.APPROVED)
+                .orElseThrow(() -> new ResourceNotFoundException("Approved restaurant not found"));
+
+        return foodListingRepository.findMenuForCustomer(restaurant.getId(), Instant.now()).stream()
+                .map(ListingResponse::from)
+                .toList();
+    }
+
     /**
      * Edits a listing only if its version still matches the caller's last read.
      * Both reservation stock updates and listing edits increment version atomically, so an edit

@@ -32,6 +32,43 @@ public interface FoodListingRepository extends JpaRepository<FoodListing, Long> 
             """)
     List<FoodListing> findByOwnerIdWithRestaurant(@Param("ownerId") Long ownerId);
 
+    @Query("""
+            SELECT l
+            FROM FoodListing l
+            JOIN FETCH l.restaurant r
+            WHERE r.id = :restaurantId
+              AND r.status = com.lastcrumb.restaurant.entity.RestaurantStatus.APPROVED
+              AND l.pickupDeadline > :now
+            ORDER BY CASE WHEN l.availableQty > 0 THEN 0 ELSE 1 END, l.pickupDeadline ASC
+            """)
+    List<FoodListing> findMenuForCustomer(
+            @Param("restaurantId") Long restaurantId,
+            @Param("now") Instant now);
+
+    boolean existsByRestaurantId(Long restaurantId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            UPDATE FoodListing l
+            SET l.preparedAt = :preparedAt,
+                l.pickupDeadline = :pickupDeadline,
+                l.version = l.version + 1
+            WHERE l.restaurant.id = :restaurantId
+            """)
+    int refreshDeadlinesForRestaurant(
+            @Param("restaurantId") Long restaurantId,
+            @Param("preparedAt") Instant preparedAt,
+            @Param("pickupDeadline") Instant pickupDeadline);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            UPDATE FoodListing l
+            SET l.availableQty = 0,
+                l.version = l.version + 1
+            WHERE l.id = :id
+            """)
+    int markSoldOut(@Param("id") Long id);
+
     @Query(
             value = """
                     SELECT l

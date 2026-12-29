@@ -227,6 +227,28 @@ class FoodListingServiceTest {
         assertThat(result.totalElements()).isEqualTo(1L);
     }
 
+    @Test
+    void getRestaurantMenuIncludesAvailableAndSoldOutItemsForApprovedRestaurant() {
+        User customer = user(3L, "cust@example.com", UserRole.CUSTOMER);
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        User admin = user(99L, "admin@example.com", UserRole.ADMIN);
+        Restaurant approved = approvedRestaurant(5L, owner, admin);
+        FoodListing available = listing(10L, approved, 3, 1L);
+        FoodListing soldOut = listing(11L, approved, 2, 2L);
+        ReflectionTestUtils.setField(soldOut, "availableQty", 0);
+
+        when(userRepository.findById(3L)).thenReturn(Optional.of(customer));
+        when(restaurantRepository.findById(5L)).thenReturn(Optional.of(approved));
+        when(foodListingRepository.findMenuForCustomer(eq(5L), any()))
+                .thenReturn(List.of(available, soldOut));
+
+        List<ListingResponse> menu = service.getRestaurantMenu(3L, 5L);
+
+        assertThat(menu).hasSize(2);
+        assertThat(menu.get(0).availableQty()).isEqualTo(3);
+        assertThat(menu.get(1).availableQty()).isZero();
+    }
+
     private User user(Long id, String email, UserRole role) {
         User user = new User(email, "hashed", null, role);
         ReflectionTestUtils.setField(user, "id", id);

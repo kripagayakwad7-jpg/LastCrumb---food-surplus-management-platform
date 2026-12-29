@@ -1,6 +1,8 @@
 package com.lastcrumb.restaurant.controller;
 
 import com.lastcrumb.common.security.CurrentUser;
+import com.lastcrumb.listing.dto.ListingResponse;
+import com.lastcrumb.listing.service.FoodListingService;
 import com.lastcrumb.restaurant.dto.CreateRestaurantRequest;
 import com.lastcrumb.restaurant.dto.RestaurantBrowseResponse;
 import com.lastcrumb.restaurant.dto.RestaurantResponse;
@@ -27,9 +29,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class RestaurantController {
 
     private final RestaurantService restaurantService;
+    private final FoodListingService foodListingService;
 
-    public RestaurantController(RestaurantService restaurantService) {
+    public RestaurantController(
+            RestaurantService restaurantService,
+            FoodListingService foodListingService) {
         this.restaurantService = restaurantService;
+        this.foodListingService = foodListingService;
     }
 
     @PostMapping
@@ -52,6 +58,14 @@ public class RestaurantController {
     public ResponseEntity<List<RestaurantBrowseResponse>> browseApprovedRestaurants(
             @AuthenticationPrincipal Jwt jwt) {
         return ResponseEntity.ok(restaurantService.browseApprovedRestaurants(CurrentUser.userId(jwt)));
+    }
+
+    @GetMapping("/{id}/listings")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ResponseEntity<List<ListingResponse>> getRestaurantListings(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long id) {
+        return ResponseEntity.ok(foodListingService.getRestaurantMenu(CurrentUser.userId(jwt), id));
     }
 
     @GetMapping

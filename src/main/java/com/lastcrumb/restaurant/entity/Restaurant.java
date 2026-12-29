@@ -184,6 +184,12 @@ public class Restaurant {
         this.status = RestaurantStatus.APPROVED;
     }
 
+    public void updateOpeningHours(LocalTime openingTime, LocalTime closingTime) {
+        validateHoursAndLocation(openingTime, closingTime, this.latitude, this.longitude);
+        this.openingTime = openingTime;
+        this.closingTime = closingTime;
+    }
+
     public Long getId() {
         return id;
     }
