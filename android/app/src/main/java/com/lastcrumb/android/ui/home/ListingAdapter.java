@@ -6,6 +6,7 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.ListAdapter;
 import androidx.recyclerview.widget.RecyclerView;
+import com.lastcrumb.android.R;
 import com.lastcrumb.android.data.model.Listing;
 import com.lastcrumb.android.databinding.ItemListingBinding;
 import java.math.BigDecimal;
@@ -58,9 +59,18 @@ public class ListingAdapter extends ListAdapter<Listing, ListingAdapter.ListingV
             binding.tvMeta.setText(formatMeta(item.restaurantName, item.pickupDeadline));
             binding.tvPrice.setText(formatInr(item.price));
             binding.tvStock.setText(item.availableQty + " left");
+            binding.ivPlaceholder.setImageResource(imageFor(item.title));
 
             binding.getRoot().setOnClickListener(v -> listener.onListingSelected(item));
             binding.btnReserve.setOnClickListener(v -> listener.onListingSelected(item));
+        }
+
+        private int imageFor(String title) {
+            String t = title == null ? "" : title.toLowerCase(Locale.ROOT);
+            if (t.contains("thali")) return R.drawable.food_thali;
+            if (t.contains("samosa")) return R.drawable.food_samosa;
+            if (t.contains("cake")) return R.drawable.food_cake;
+            return R.drawable.bg_food_placeholder;
         }
 
         private String formatMeta(String restaurantName, String pickupDeadlineIso) {
