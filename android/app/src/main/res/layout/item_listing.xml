@@ -61,13 +61,14 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <ImageView
+        <com.google.android.material.imageview.ShapeableImageView
             android:id="@+id/ivPlaceholder"
             android:layout_width="match_parent"
             android:layout_height="100dp"
             android:contentDescription="@string/app_name"
             android:scaleType="centerCrop"
-            android:src="@drawable/bg_food_placeholder" />
+            android:src="@drawable/food_thali"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.LastCrumb.RoundedImage" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnReserve"

@@ -102,4 +102,10 @@
         <item name="strokeColor">@color/lc_outline</item>
         <item name="cardBackgroundColor">@color/lc_bg</item>
     </style>
+
+    <!-- Rounded image thumbnails -->
+    <style name="ShapeAppearance.LastCrumb.RoundedImage" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">16dp</item>
+    </style>
 </resources>
