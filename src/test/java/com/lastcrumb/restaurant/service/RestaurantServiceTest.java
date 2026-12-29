@@ -12,12 +12,17 @@ import com.lastcrumb.auth.entity.UserRole;
 import com.lastcrumb.auth.repository.UserRepository;
 import com.lastcrumb.common.exception.ConflictException;
 import com.lastcrumb.common.exception.ForbiddenOperationException;
+import com.lastcrumb.restaurant.dto.AvailabilityStatus;
 import com.lastcrumb.restaurant.dto.CreateRestaurantRequest;
+import com.lastcrumb.restaurant.dto.RestaurantBrowseResponse;
 import com.lastcrumb.restaurant.dto.RestaurantResponse;
 import com.lastcrumb.restaurant.entity.Restaurant;
 import com.lastcrumb.restaurant.entity.RestaurantStatus;
 import com.lastcrumb.restaurant.repository.RestaurantRepository;
+import com.lastcrumb.restaurant.repository.RestaurantRepository.RestaurantAvailabilityProjection;
 import java.time.Instant;
+import java.time.LocalTime;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -192,6 +197,88 @@ class RestaurantServiceTest {
                 1L, 17L, new CreateRestaurantRequest("New", "New Rd")))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining("REJECTED");
+    }
+
+    @Test
+    void registerOutletRejectsLatitudeWithoutLongitude() {
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(owner));
+        when(restaurantRepository.existsByOwnerId(1L)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.registerOutlet(
+                1L, new CreateRestaurantRequest("Cafe", "Main Rd",
+                        LocalTime.of(9, 0), LocalTime.of(21, 0), 19.8762, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("together");
+    }
+
+    @Test
+    void registerOutletRejectsIdenticalOpeningAndClosingTime() {
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(owner));
+        when(restaurantRepository.existsByOwnerId(1L)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.registerOutlet(
+                1L, new CreateRestaurantRequest("Cafe", "Main Rd",
+                        LocalTime.of(10, 0), LocalTime.of(10, 0), null, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("same");
+    }
+
+    @Test
+    void browseEvaluatesClosedSoldOutOpenInAsiaKolkataOrder() {
+        User customer = user(3L, "cust@example.com", UserRole.CUSTOMER);
+        // 2026-12-29T10:30:00Z == 16:00 IST (Asia/Kolkata)
+        Instant nowUtc = Instant.parse("2026-12-29T10:30:00Z");
+        when(userRepository.findById(3L)).thenReturn(Optional.of(customer));
+
+        RestaurantAvailabilityProjection closedWithStock = projection(
+                1L, "Night Owl", LocalTime.of(18, 0), LocalTime.of(2, 0), 4);
+        RestaurantAvailabilityProjection soldOutOpen = projection(
+                2L, "Empty Cafe", LocalTime.of(9, 0), LocalTime.of(21, 0), 0);
+        RestaurantAvailabilityProjection openWithStock = projection(
+                3L, "Sunrise Bakery", LocalTime.of(9, 0), LocalTime.of(21, 0), 3);
+
+        when(restaurantRepository.findApprovedWithAvailableCount(nowUtc))
+                .thenReturn(List.of(closedWithStock, soldOutOpen, openWithStock));
+
+        List<RestaurantBrowseResponse> result = service.browseApprovedRestaurants(3L, nowUtc);
+
+        assertThat(result).extracting(RestaurantBrowseResponse::name)
+                .containsExactly("Sunrise Bakery", "Empty Cafe", "Night Owl");
+        assertThat(result).extracting(RestaurantBrowseResponse::availabilityStatus)
+                .containsExactly(
+                        AvailabilityStatus.OPEN,
+                        AvailabilityStatus.SOLD_OUT,
+                        AvailabilityStatus.CLOSED);
+        assertThat(result.get(0).availableCount()).isEqualTo(3);
+        assertThat(result.get(1).availableCount()).isZero();
+        // Closed outlets always report 0 availableCount even if future stock exists.
+        assertThat(result.get(2).availableCount()).isZero();
+    }
+
+    @Test
+    void overnightOpeningWindowIsOpenAfterMidnight() {
+        assertThat(Restaurant.isOpenAt(LocalTime.of(18, 0), LocalTime.of(2, 0), LocalTime.of(23, 30)))
+                .isTrue();
+        assertThat(Restaurant.isOpenAt(LocalTime.of(18, 0), LocalTime.of(2, 0), LocalTime.of(1, 0)))
+                .isTrue();
+        assertThat(Restaurant.isOpenAt(LocalTime.of(18, 0), LocalTime.of(2, 0), LocalTime.of(12, 0)))
+                .isFalse();
+    }
+
+    private RestaurantAvailabilityProjection projection(
+            Long id, String name, LocalTime open, LocalTime close, long availableCount) {
+        return new RestaurantAvailabilityProjection() {
+            @Override public Long getId() { return id; }
+            @Override public String getName() { return name; }
+            @Override public String getAddress() { return "MG Road"; }
+            @Override public LocalTime getOpeningTime() { return open; }
+            @Override public LocalTime getClosingTime() { return close; }
+            @Override public Double getLatitude() { return 19.8762; }
+            @Override public Double getLongitude() { return 75.3433; }
+            @Override public long getAvailableCount() { return availableCount; }
+        };
     }
 
     private User user(Long id, String email, UserRole role) {

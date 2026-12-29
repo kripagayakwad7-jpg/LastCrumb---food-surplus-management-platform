@@ -2,6 +2,7 @@ package com.lastcrumb.restaurant.controller;
 
 import com.lastcrumb.common.security.CurrentUser;
 import com.lastcrumb.restaurant.dto.CreateRestaurantRequest;
+import com.lastcrumb.restaurant.dto.RestaurantBrowseResponse;
 import com.lastcrumb.restaurant.dto.RestaurantResponse;
 import com.lastcrumb.restaurant.entity.RestaurantStatus;
 import com.lastcrumb.restaurant.service.RestaurantService;
@@ -44,6 +45,13 @@ public class RestaurantController {
     @PreAuthorize("hasRole('RESTAURANT')")
     public ResponseEntity<List<RestaurantResponse>> getMyOutlets(@AuthenticationPrincipal Jwt jwt) {
         return ResponseEntity.ok(restaurantService.getMyOutlets(CurrentUser.userId(jwt)));
+    }
+
+    @GetMapping("/browse")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ResponseEntity<List<RestaurantBrowseResponse>> browseApprovedRestaurants(
+            @AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok(restaurantService.browseApprovedRestaurants(CurrentUser.userId(jwt)));
     }
 
     @GetMapping

@@ -6,18 +6,26 @@ import com.lastcrumb.auth.repository.UserRepository;
 import com.lastcrumb.common.exception.ConflictException;
 import com.lastcrumb.common.exception.ForbiddenOperationException;
 import com.lastcrumb.common.exception.ResourceNotFoundException;
+import com.lastcrumb.restaurant.dto.AvailabilityStatus;
 import com.lastcrumb.restaurant.dto.CreateRestaurantRequest;
+import com.lastcrumb.restaurant.dto.RestaurantBrowseResponse;
 import com.lastcrumb.restaurant.dto.RestaurantResponse;
 import com.lastcrumb.restaurant.entity.Restaurant;
 import com.lastcrumb.restaurant.entity.RestaurantStatus;
 import com.lastcrumb.restaurant.repository.RestaurantRepository;
+import com.lastcrumb.restaurant.repository.RestaurantRepository.RestaurantAvailabilityProjection;
 import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.Comparator;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class RestaurantService {
+
+    static final ZoneId INDIA_ZONE = ZoneId.of("Asia/Kolkata");
 
     private final RestaurantRepository restaurantRepository;
     private final UserRepository userRepository;
@@ -44,10 +52,19 @@ public class RestaurantService {
                     "You already have a registered outlet; resubmit it if it was rejected");
         }
 
+        LocalTime opening = request.openingTime() != null
+                ? request.openingTime() : Restaurant.DEFAULT_OPENING_TIME;
+        LocalTime closing = request.closingTime() != null
+                ? request.closingTime() : Restaurant.DEFAULT_CLOSING_TIME;
+
         Restaurant restaurant = new Restaurant(
                 owner,
                 request.name().trim(),
-                request.address().trim());
+                request.address().trim(),
+                opening,
+                closing,
+                request.latitude(),
+                request.longitude());
         Restaurant saved = restaurantRepository.save(restaurant);
         return RestaurantResponse.from(saved);
     }
@@ -60,6 +77,26 @@ public class RestaurantService {
 
         return restaurantRepository.findByOwnerIdOrderByCreatedAtAsc(ownerId).stream()
                 .map(RestaurantResponse::from)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<RestaurantBrowseResponse> browseApprovedRestaurants(Long customerId) {
+        return browseApprovedRestaurants(customerId, Instant.now());
+    }
+
+    @Transactional(readOnly = true)
+    public List<RestaurantBrowseResponse> browseApprovedRestaurants(Long customerId, Instant now) {
+        User customer = userRepository.findById(customerId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        requireActiveRole(customer, UserRole.CUSTOMER, "Only customer accounts can browse restaurants");
+
+        LocalTime indiaTime = now.atZone(INDIA_ZONE).toLocalTime();
+        return restaurantRepository.findApprovedWithAvailableCount(now).stream()
+                .map(p -> toBrowseResponse(p, indiaTime))
+                .sorted(Comparator
+                        .comparingInt((RestaurantBrowseResponse r) -> r.availabilityStatus().ordinal())
+                        .thenComparing(RestaurantBrowseResponse::name, String.CASE_INSENSITIVE_ORDER))
                 .toList();
     }
 
@@ -90,7 +127,20 @@ public class RestaurantService {
             throw new ConflictException("Only REJECTED restaurants can be resubmitted");
         }
 
-        restaurant.resubmit(request.name().trim(), request.address().trim());
+        LocalTime opening = request.openingTime() != null
+                ? request.openingTime() : restaurant.getOpeningTime();
+        LocalTime closing = request.closingTime() != null
+                ? request.closingTime() : restaurant.getClosingTime();
+        Double latitude = request.latitude() != null ? request.latitude() : restaurant.getLatitude();
+        Double longitude = request.longitude() != null ? request.longitude() : restaurant.getLongitude();
+
+        restaurant.resubmit(
+                request.name().trim(),
+                request.address().trim(),
+                opening,
+                closing,
+                latitude,
+                longitude);
         Restaurant saved = restaurantRepository.saveAndFlush(restaurant);
         return RestaurantResponse.from(saved);
     }
@@ -127,6 +177,33 @@ public class RestaurantService {
         restaurant.reject();
         Restaurant saved = restaurantRepository.saveAndFlush(restaurant);
         return RestaurantResponse.from(saved);
+    }
+
+    private RestaurantBrowseResponse toBrowseResponse(
+            RestaurantAvailabilityProjection p, LocalTime indiaTime) {
+        boolean open = Restaurant.isOpenAt(p.getOpeningTime(), p.getClosingTime(), indiaTime);
+        AvailabilityStatus status;
+        long count;
+        if (!open) {
+            status = AvailabilityStatus.CLOSED;
+            count = 0;
+        } else if (p.getAvailableCount() == 0) {
+            status = AvailabilityStatus.SOLD_OUT;
+            count = 0;
+        } else {
+            status = AvailabilityStatus.OPEN;
+            count = p.getAvailableCount();
+        }
+        return new RestaurantBrowseResponse(
+                p.getId(),
+                p.getName(),
+                p.getAddress(),
+                p.getOpeningTime(),
+                p.getClosingTime(),
+                p.getLatitude(),
+                p.getLongitude(),
+                status,
+                count);
     }
 
     private void requireActiveRole(User user, UserRole expectedRole, String message) {

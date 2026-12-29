@@ -39,6 +39,7 @@ Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-dat
 - `V3__add_restaurant_version.sql` — adds `version` column for optimistic locking on `restaurants`.
 - `V4__add_food_listing_version.sql` — adds `version` column so listing edits cannot overwrite concurrent reservation stock updates.
 - `V5__add_reservation_unit_price.sql` — snapshots `unit_price` on `reservations` so later price edits do not change cash due at pickup.
+- `V6__add_restaurant_hours_and_location.sql` — adds `opening_time`, `closing_time`, `latitude`, and `longitude` (with range/pair checks) on `restaurants`.
 
 ## Current API Slices
 ### Auth + JWT
@@ -54,6 +55,7 @@ Flyway runs automatically on startup (`spring-boot-starter-flyway` + `flyway-dat
 | `POST` | `/api/v1/restaurants` | `RESTAURANT` | Submits outlet as `PENDING` (enforces 1 outlet per owner) |
 | `PUT` | `/api/v1/restaurants/{id}/resubmit` | `RESTAURANT` (owner) | Moves `REJECTED` → `PENDING` with corrected `name` and `address` |
 | `GET` | `/api/v1/restaurants/me` | `RESTAURANT` | Lists the owner's outlet(s) |
+| `GET` | `/api/v1/restaurants/browse` | `CUSTOMER` | Lists `APPROVED` outlets with `CLOSED` / `SOLD_OUT` / `OPEN` (using `Asia/Kolkata`) and `availableCount` |
 | `GET` | `/api/v1/restaurants?status=PENDING` | `ADMIN` | Lists outlets by status (defaults to `PENDING`) |
 | `POST` | `/api/v1/restaurants/{id}/approve` | `ADMIN` | `PENDING` → `APPROVED` |
 | `POST` | `/api/v1/restaurants/{id}/reject` | `ADMIN` | `PENDING` → `REJECTED` |
