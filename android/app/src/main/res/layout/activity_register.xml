@@ -12,41 +12,32 @@
         android:layout_height="wrap_content"
         android:padding="24dp">
 
-        <ImageView
+        <com.google.android.material.imageview.ShapeableImageView
             android:id="@+id/ivHero"
-            android:layout_width="0dp"
-            android:layout_height="160dp"
+            android:layout_width="136dp"
+            android:layout_height="118dp"
             android:layout_marginBottom="16dp"
+            android:background="#FDF7E7"
             android:importantForAccessibility="no"
-            android:scaleType="centerCrop"
-            android:src="@drawable/food_cake"
-            app:layout_constraintBottom_toTopOf="@id/tvBrand"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent"
-            app:layout_constraintVertical_chainStyle="packed" />
-
-        <TextView
-            android:id="@+id/tvBrand"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/app_name"
-            android:textAppearance="@style/TextAppearance.LastCrumb.Brand"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/app_icon"
             app:layout_constraintBottom_toTopOf="@id/tvTitle"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/ivHero" />
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintVertical_chainStyle="packed"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.LastCrumb.RoundedImage" />
 
         <TextView
             android:id="@+id/tvTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
             android:text="@string/register_headline"
             android:textAppearance="@style/TextAppearance.LastCrumb.Hero"
             app:layout_constraintBottom_toTopOf="@id/tvSubtitle"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/tvBrand" />
+            app:layout_constraintTop_toBottomOf="@id/ivHero" />
 
         <TextView
             android:id="@+id/tvSubtitle"
