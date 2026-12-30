@@ -25,6 +25,9 @@ public class RestaurantMenuActivity extends AppCompatActivity {
     public static final String EXTRA_RESTAURANT_ADDRESS = "extra_restaurant_address";
     public static final String EXTRA_AVAILABILITY_STATUS = "extra_availability_status";
 
+    private RestaurantMenuViewModel viewModel;
+    private long restaurantId = -1L;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -46,7 +49,7 @@ public class RestaurantMenuActivity extends AppCompatActivity {
             }
         });
 
-        long restaurantId = getIntent().getLongExtra(EXTRA_RESTAURANT_ID, -1L);
+        restaurantId = getIntent().getLongExtra(EXTRA_RESTAURANT_ID, -1L);
         String name = getIntent().getStringExtra(EXTRA_RESTAURANT_NAME);
         String address = getIntent().getStringExtra(EXTRA_RESTAURANT_ADDRESS);
         AvailabilityStatus status = parseStatus(getIntent().getStringExtra(EXTRA_AVAILABILITY_STATUS));
@@ -80,7 +83,7 @@ public class RestaurantMenuActivity extends AppCompatActivity {
         binding.rvMenu.setAdapter(adapter);
 
         RestaurantRepository repository = new RestaurantRepository(ApiClient.createRestaurantApi(tokenStorage));
-        RestaurantMenuViewModel viewModel = new ViewModelProvider(
+        viewModel = new ViewModelProvider(
                 this, new RestaurantMenuViewModelFactory(repository)).get(RestaurantMenuViewModel.class);
 
         viewModel.getUiState().observe(this, state -> {
@@ -100,7 +103,14 @@ public class RestaurantMenuActivity extends AppCompatActivity {
         });
 
         binding.btnRetry.setOnClickListener(v -> viewModel.loadMenu(restaurantId));
-        viewModel.loadMenu(restaurantId);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (viewModel != null) {
+            viewModel.loadMenu(restaurantId);
+        }
     }
 
     private AvailabilityStatus parseStatus(String raw) {

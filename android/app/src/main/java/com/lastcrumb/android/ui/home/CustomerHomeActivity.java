@@ -83,7 +83,13 @@ public class CustomerHomeActivity extends AppCompatActivity {
             tokenStorage.clear();
             RoleNavigator.navigateToLogin(this);
         });
+    }
 
-        viewModel.loadRestaurants();
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (viewModel != null) {
+            viewModel.loadRestaurants();
+        }
     }
 }
