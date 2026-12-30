@@ -61,6 +61,21 @@ public class RestaurantAdapter
 
         void bind(RestaurantBrowseItem item, OnRestaurantClickListener listener) {
             var context = binding.getRoot().getContext();
+            int[] photos = {
+                    R.drawable.shop_cafe_front,
+                    R.drawable.food_thali,
+                    R.drawable.food_samosa,
+                    R.drawable.food_cake,
+                    R.drawable.food_biryani,
+                    R.drawable.food_pizza,
+                    R.drawable.food_dosa,
+                    R.drawable.food_burger,
+                    R.drawable.food_bread,
+                    R.drawable.food_pastries
+            };
+            int photoIndex = (int) Math.floorMod(item.id, photos.length);
+            binding.ivShop.setImageResource(photos[photoIndex]);
+
             binding.tvName.setText(item.name == null ? "" : item.name);
             binding.tvAddress.setText(item.address == null ? "" : item.address);
 
