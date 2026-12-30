@@ -18,13 +18,25 @@
         app:layout_constraintTop_toTopOf="parent" />
 
     <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnMyOrder"
+        style="@style/Widget.LastCrumb.Button.Text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingHorizontal="6dp"
+        android:text="@string/my_order_label"
+        app:layout_constraintBaseline_toBaselineOf="@id/tvBrand"
+        app:layout_constraintEnd_toStartOf="@id/btnRefresh" />
+
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/btnRefresh"
         style="@style/Widget.LastCrumb.Button.Text"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:minWidth="0dp"
         android:minHeight="0dp"
-        android:paddingHorizontal="8dp"
+        android:paddingHorizontal="6dp"
         android:text="@string/refresh_label"
         app:layout_constraintBaseline_toBaselineOf="@id/tvBrand"
         app:layout_constraintEnd_toStartOf="@id/btnSignOut" />

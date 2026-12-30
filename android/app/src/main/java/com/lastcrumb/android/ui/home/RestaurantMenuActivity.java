@@ -1,8 +1,8 @@
 package com.lastcrumb.android.ui.home;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
-import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.lifecycle.ViewModelProvider;
@@ -15,6 +15,7 @@ import com.lastcrumb.android.data.session.SessionManager;
 import com.lastcrumb.android.data.storage.KeystoreTokenStorage;
 import com.lastcrumb.android.data.storage.TokenStorage;
 import com.lastcrumb.android.databinding.ActivityRestaurantMenuBinding;
+import com.lastcrumb.android.ui.detail.FoodDetailActivity;
 import com.lastcrumb.android.ui.navigation.RoleNavigator;
 
 public class RestaurantMenuActivity extends AppCompatActivity {
@@ -57,10 +58,22 @@ public class RestaurantMenuActivity extends AppCompatActivity {
 
         boolean isClosed = status == AvailabilityStatus.CLOSED;
         ListingAdapter adapter = new ListingAdapter(
-                listing -> Toast.makeText(
-                        this,
-                        listing.title + " — detail & reserve coming in Step 3",
-                        Toast.LENGTH_SHORT).show(),
+                listing -> {
+                    Intent intent = new Intent(this, FoodDetailActivity.class);
+                    intent.putExtra(FoodDetailActivity.EXTRA_LISTING_ID, listing.id);
+                    intent.putExtra(FoodDetailActivity.EXTRA_TITLE, listing.title);
+                    intent.putExtra(
+                            FoodDetailActivity.EXTRA_RESTAURANT_NAME,
+                            listing.restaurantName != null ? listing.restaurantName : name);
+                    intent.putExtra(FoodDetailActivity.EXTRA_ALLERGENS, listing.allergens);
+                    intent.putExtra(
+                            FoodDetailActivity.EXTRA_PRICE,
+                            listing.price == null ? "0" : listing.price.toPlainString());
+                    intent.putExtra(FoodDetailActivity.EXTRA_AVAILABLE_QTY, listing.availableQty);
+                    intent.putExtra(FoodDetailActivity.EXTRA_PREPARED_AT, listing.preparedAt);
+                    intent.putExtra(FoodDetailActivity.EXTRA_PICKUP_DEADLINE, listing.pickupDeadline);
+                    startActivity(intent);
+                },
                 isClosed);
 
         binding.rvMenu.setLayoutManager(new LinearLayoutManager(this));

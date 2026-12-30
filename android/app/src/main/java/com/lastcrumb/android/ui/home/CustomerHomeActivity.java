@@ -13,6 +13,7 @@ import com.lastcrumb.android.data.storage.KeystoreTokenStorage;
 import com.lastcrumb.android.data.storage.TokenStorage;
 import com.lastcrumb.android.databinding.ActivityCustomerHomeBinding;
 import com.lastcrumb.android.ui.navigation.RoleNavigator;
+import com.lastcrumb.android.ui.order.MyOrderActivity;
 
 public class CustomerHomeActivity extends AppCompatActivity {
 
@@ -74,6 +75,8 @@ public class CustomerHomeActivity extends AppCompatActivity {
             }
         });
 
+        binding.btnMyOrder.setOnClickListener(v ->
+                startActivity(new Intent(this, MyOrderActivity.class)));
         binding.btnRefresh.setOnClickListener(v -> viewModel.loadRestaurants());
         binding.btnRetry.setOnClickListener(v -> viewModel.loadRestaurants());
         binding.btnSignOut.setOnClickListener(v -> {
