@@ -136,8 +136,9 @@ public class ReservationService {
         // Lazily clear an overdue HELD cart in its own committed transaction before attempting a new add.
         expireOverdueHoldIfPresent(customerId, Instant.now());
 
+        CartOutcome outcome;
         try {
-            return writeTx.execute(
+            outcome = writeTx.execute(
                     status -> addItemToCartInTransaction(customerId, listingId, qty, idempotencyKey));
         } catch (DataIntegrityViolationException ex) {
             return findIdempotencyWinner(customerId, idempotencyKey)
@@ -146,6 +147,17 @@ public class ReservationService {
             return findIdempotencyWinner(customerId, idempotencyKey)
                     .orElseThrow(() -> new ConflictException(ex.getMessage()));
         }
+        if (outcome == null) {
+            throw new ConflictException("Could not update cart; please try again");
+        }
+        if (outcome.errorMessage() != null) {
+            // Committed outside the throwing path so any lazy hold expiry + stock return persists.
+            throw new ConflictException(outcome.errorMessage());
+        }
+        return outcome.cart();
+    }
+
+    private record CartOutcome(ReservationResponse cart, String errorMessage) {
     }
 
     /**
@@ -196,17 +208,26 @@ public class ReservationService {
 
     private void expireOverdueHoldIfPresent(Long customerId, Instant now) {
         writeTx.executeWithoutResult(status -> {
-            Optional<Reservation> maybeHeld = reservationRepository.findHeldByCustomerIdWithDetails(customerId);
-            if (maybeHeld.isEmpty()) {
+            Optional<Long> maybeHeldId = reservationRepository.findHeldIdByCustomerId(customerId);
+            if (maybeHeldId.isEmpty()) {
                 return;
             }
-            Reservation held = maybeHeld.get();
-            List<ReservationItem> items = reservationItemRepository.findByReservationIdWithListing(held.getId());
+            Long heldId = maybeHeldId.get();
+            // Lock the row first so expiry never races with addItem or placeOrder.
+            Optional<Reservation> maybeLocked = reservationRepository.lockById(heldId);
+            if (maybeLocked.isEmpty()) {
+                return;
+            }
+            Reservation held = maybeLocked.get();
+            if (held.getStatus() != ReservationStatus.HELD) {
+                return;
+            }
+            List<ReservationItem> items = reservationItemRepository.findByReservationIdWithListing(heldId);
             boolean holdExpired = held.getHoldExpiresAt() == null || !held.getHoldExpiresAt().isAfter(now);
             boolean anyItemDeadlinePassed = items.stream()
                     .anyMatch(item -> !item.getListing().getPickupDeadline().isAfter(now));
             if (holdExpired || anyItemDeadlinePassed) {
-                expireHoldAndRestoreItems(held.getId(), items, now);
+                expireHoldAndRestoreItems(heldId, items, now);
             }
         });
     }
@@ -222,14 +243,17 @@ public class ReservationService {
     }
 
     private PlaceOutcome placeOrderInTransaction(Long customerId, Long reservationId, Instant now) {
-        Reservation reservation = reservationRepository.findByIdWithDetails(reservationId)
+        // Lock the row before loading its status or items so concurrent addItem/expiry serialize strictly.
+        Reservation reservation = reservationRepository.lockById(reservationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
 
         if (!reservation.getCustomer().getId().equals(customerId)) {
             throw new ForbiddenOperationException("Cannot place another customer's order");
         }
         if (reservation.getStatus() == ReservationStatus.RESERVED) {
-            return new PlaceOutcome(toReservationResponse(reservation), null);
+            Reservation loaded = reservationRepository.findByIdWithDetails(reservationId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+            return new PlaceOutcome(toReservationResponse(loaded), null);
         }
         if (reservation.getStatus() != ReservationStatus.HELD) {
             throw new ConflictException("Reservation is already " + reservation.getStatus().name().toLowerCase());
@@ -281,12 +305,12 @@ public class ReservationService {
         }
     }
 
-    private ReservationResponse addItemToCartInTransaction(
+    private CartOutcome addItemToCartInTransaction(
             Long customerId, Long listingId, int qty, String idempotencyKey) {
         Optional<Reservation> existingByKey = reservationRepository
                 .findByCustomerIdAndIdempotencyKeyWithDetails(customerId, idempotencyKey);
         if (existingByKey.isPresent()) {
-            return toReservationResponse(existingByKey.get());
+            return new CartOutcome(toReservationResponse(existingByKey.get()), null);
         }
 
         Instant now = Instant.now();
@@ -310,21 +334,45 @@ public class ReservationService {
                             + minBeforePickupForHold.toMinutes() + " minutes required)");
         }
 
-        // Snapshot active cart/order state before @Modifying clears the persistence context.
-        Optional<Reservation> maybeActive = reservationRepository.findActiveByCustomerIdWithDetails(customerId);
+        // Fetch only the ID first (no entity cached), then lock the row before checking status or items.
+        Optional<Long> maybeActiveId = reservationRepository.findActiveIdByCustomerId(customerId);
         Long existingHoldId = null;
-        if (maybeActive.isPresent()) {
-            Reservation active = maybeActive.get();
-            if (active.getStatus() == ReservationStatus.RESERVED) {
+        if (maybeActiveId.isPresent()) {
+            Long activeId = maybeActiveId.get();
+            Reservation locked = reservationRepository.lockById(activeId)
+                    .orElseThrow(() -> new ConflictException("Your cart changed; please try again."));
+
+            if (locked.getStatus() == ReservationStatus.RESERVED) {
                 throw new ConflictException("You already have an active order. Pick it up or cancel it first.");
             }
-            if (!active.getRestaurant().getId().equals(restaurantId)) {
+            if (locked.getStatus() != ReservationStatus.HELD) {
+                throw new ConflictException("Your cart just expired or changed. Please try adding again.");
+            }
+
+            // Re-check hold expiry and item deadlines while holding the pessimistic write lock.
+            List<ReservationItem> existingItems = reservationItemRepository.findByReservationIdWithListing(activeId);
+            boolean holdExpired = locked.getHoldExpiresAt() == null || !locked.getHoldExpiresAt().isAfter(now);
+            boolean anyItemDeadlinePassed = existingItems.stream()
+                    .anyMatch(item -> !item.getListing().getPickupDeadline().isAfter(now));
+            if (holdExpired || anyItemDeadlinePassed) {
+                expireHoldAndRestoreItems(activeId, existingItems, now);
+                String message = holdExpired
+                        ? "Your 5-minute hold expired. Please try adding again."
+                        : "Pickup deadline passed for an item in your cart. Please start a new cart.";
+                return new CartOutcome(null, message);
+            }
+
+            Long lockedRestaurantId = locked.getRestaurant().getId();
+            if (!lockedRestaurantId.equals(restaurantId)) {
+                String activeRestaurantName = restaurantRepository.findById(lockedRestaurantId)
+                        .map(r -> r.getName())
+                        .orElse("another outlet");
                 throw new ConflictException(
-                        "Finish or release your cart from " + active.getRestaurant().getName()
+                        "Finish or release your cart from " + activeRestaurantName
                                 + " before adding items from " + restaurantName + ".");
             }
             // Keep existingHoldId — hold_expires_at is NEVER restarted when adding more items.
-            existingHoldId = active.getId();
+            existingHoldId = activeId;
         } else {
             enforceHoldCooldown(customerId, now);
         }
@@ -371,7 +419,7 @@ public class ReservationService {
 
         Reservation reloaded = reservationRepository.findByIdWithDetails(targetReservationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
-        return toReservationResponse(reloaded);
+        return new CartOutcome(toReservationResponse(reloaded), null);
     }
 
     private void enforceHoldCooldown(Long customerId, Instant now) {

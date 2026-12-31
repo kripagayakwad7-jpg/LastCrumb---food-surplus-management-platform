@@ -2,10 +2,12 @@ package com.lastcrumb.reservation.repository;
 
 import com.lastcrumb.reservation.entity.ExpiredReason;
 import com.lastcrumb.reservation.entity.Reservation;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -26,6 +28,29 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
     Optional<Reservation> findByCustomerIdAndIdempotencyKeyWithDetails(
             @Param("customerId") Long customerId,
             @Param("idempotencyKey") String idempotencyKey);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM Reservation r WHERE r.id = :id")
+    Optional<Reservation> lockById(@Param("id") Long id);
+
+    @Query("""
+            SELECT r.id
+            FROM Reservation r
+            WHERE r.customer.id = :customerId
+              AND r.status IN (
+                  com.lastcrumb.reservation.entity.ReservationStatus.HELD,
+                  com.lastcrumb.reservation.entity.ReservationStatus.RESERVED
+              )
+            """)
+    Optional<Long> findActiveIdByCustomerId(@Param("customerId") Long customerId);
+
+    @Query("""
+            SELECT r.id
+            FROM Reservation r
+            WHERE r.customer.id = :customerId
+              AND r.status = com.lastcrumb.reservation.entity.ReservationStatus.HELD
+            """)
+    Optional<Long> findHeldIdByCustomerId(@Param("customerId") Long customerId);
 
     @Query("""
             SELECT r

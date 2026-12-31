@@ -6,10 +6,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+
+import org.mockito.InOrder;
 
 import com.lastcrumb.auth.entity.User;
 import com.lastcrumb.auth.entity.UserRole;
@@ -80,7 +83,7 @@ class ReservationServiceTest {
     @Test
     void addItemRejectsNonCustomerAccount() {
         User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
-        when(reservationRepository.findHeldByCustomerIdWithDetails(1L)).thenReturn(Optional.empty());
+        when(reservationRepository.findHeldIdByCustomerId(1L)).thenReturn(Optional.empty());
         when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(1L, "key-1"))
                 .thenReturn(Optional.empty());
         when(userRepository.findById(1L)).thenReturn(Optional.of(owner));
@@ -105,12 +108,12 @@ class ReservationServiceTest {
         ReflectionTestUtils.setField(saved, "id", 77L);
         ReservationItem item = new ReservationItem(saved, listing, 1, listing.getPrice());
 
-        when(reservationRepository.findHeldByCustomerIdWithDetails(2L)).thenReturn(Optional.empty());
+        when(reservationRepository.findHeldIdByCustomerId(2L)).thenReturn(Optional.empty());
         when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(2L, "key-ok"))
                 .thenReturn(Optional.empty());
         when(userRepository.findById(2L)).thenReturn(Optional.of(customer));
         when(foodListingRepository.findById(10L)).thenReturn(Optional.of(listing));
-        when(reservationRepository.findActiveByCustomerIdWithDetails(2L)).thenReturn(Optional.empty());
+        when(reservationRepository.findActiveIdByCustomerId(2L)).thenReturn(Optional.empty());
         when(reservationRepository.findRecentExpiredAts(eq(2L), eq(ExpiredReason.HOLD_TIMEOUT), any()))
                 .thenReturn(List.of());
         when(foodListingRepository.decrementStockIfAvailable(eq(10L), eq(1), any())).thenReturn(1);
@@ -133,7 +136,7 @@ class ReservationServiceTest {
     }
 
     @Test
-    void addingSecondItemToSameOutletKeepsOriginalHoldExpiry() {
+    void addingSecondItemToSameOutletLocksRowFirstAndKeepsOriginalHoldExpiry() {
         User customer = user(2L, "cust@example.com", UserRole.CUSTOMER);
         User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
         User admin = user(99L, "admin@example.com", UserRole.ADMIN);
@@ -149,15 +152,17 @@ class ReservationServiceTest {
         ReservationItem item1 = new ReservationItem(activeHold, thali, 1, thali.getPrice());
         ReservationItem item2 = new ReservationItem(activeHold, samosa, 2, samosa.getPrice());
 
-        when(reservationRepository.findHeldByCustomerIdWithDetails(2L)).thenReturn(Optional.of(activeHold));
+        when(reservationRepository.findHeldIdByCustomerId(2L)).thenReturn(Optional.of(77L));
+        when(reservationRepository.lockById(77L)).thenReturn(Optional.of(activeHold));
         when(reservationItemRepository.findByReservationIdWithListing(77L))
+                .thenReturn(List.of(item1))
                 .thenReturn(List.of(item1))
                 .thenReturn(List.of(item1, item2));
         when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(2L, "k-2"))
                 .thenReturn(Optional.empty());
         when(userRepository.findById(2L)).thenReturn(Optional.of(customer));
         when(foodListingRepository.findById(11L)).thenReturn(Optional.of(samosa));
-        when(reservationRepository.findActiveByCustomerIdWithDetails(2L)).thenReturn(Optional.of(activeHold));
+        when(reservationRepository.findActiveIdByCustomerId(2L)).thenReturn(Optional.of(77L));
         when(foodListingRepository.decrementStockIfAvailable(eq(11L), eq(2), any())).thenReturn(1);
         when(reservationItemRepository.findByReservationIdAndListingId(77L, 11L)).thenReturn(Optional.empty());
         when(reservationRepository.getReferenceById(77L)).thenReturn(activeHold);
@@ -171,6 +176,52 @@ class ReservationServiceTest {
         assertThat(dto.totalAmount()).isEqualByComparingTo("140.00");
         assertThat(dto.listingTitle()).isEqualTo("Veg Thali + 1 more");
         assertThat(dto.items()).hasSize(2);
+
+        // Lock must happen before reading items or decrementing stock in addItemToCartInTransaction.
+        InOrder order = inOrder(reservationRepository, reservationItemRepository, foodListingRepository);
+        order.verify(reservationRepository).findActiveIdByCustomerId(2L);
+        order.verify(reservationRepository).lockById(77L);
+        order.verify(reservationItemRepository).findByReservationIdWithListing(77L);
+        order.verify(foodListingRepository).decrementStockIfAvailable(eq(11L), eq(2), any());
+    }
+
+    @Test
+    void addItemRejectsWithoutTouchingStockIfCartExpiredWhileWaitingForLock() {
+        User customer = user(2L, "cust@example.com", UserRole.CUSTOMER);
+        User owner = user(1L, "owner@example.com", UserRole.RESTAURANT);
+        User admin = user(99L, "admin@example.com", UserRole.ADMIN);
+        Restaurant restaurant = approvedRestaurant(5L, owner, admin, "Golden Crust");
+        Instant deadline = Instant.now().plus(Duration.ofHours(2));
+        FoodListing thali = listing(10L, restaurant, "Veg Thali", "60.00", deadline);
+        FoodListing samosa = listing(11L, restaurant, "Samosa Pack", "40.00", deadline);
+
+        Reservation stillHeldDuringPreflight = Reservation.createHold(
+                customer, restaurant, "k-1", PaymentMethod.CASH, Instant.now().plus(Duration.ofMinutes(1)));
+        ReflectionTestUtils.setField(stillHeldDuringPreflight, "id", 77L);
+
+        Reservation expiredAfterLock = Reservation.createHold(
+                customer, restaurant, "k-1", PaymentMethod.CASH, Instant.now().minus(Duration.ofSeconds(1)));
+        ReflectionTestUtils.setField(expiredAfterLock, "id", 77L);
+        ReflectionTestUtils.setField(expiredAfterLock, "status", ReservationStatus.EXPIRED);
+
+        when(reservationRepository.findHeldIdByCustomerId(2L)).thenReturn(Optional.of(77L));
+        when(reservationRepository.lockById(77L))
+                .thenReturn(Optional.of(stillHeldDuringPreflight))
+                .thenReturn(Optional.of(expiredAfterLock));
+        when(reservationItemRepository.findByReservationIdWithListing(77L))
+                .thenReturn(List.of(new ReservationItem(stillHeldDuringPreflight, thali, 1, thali.getPrice())));
+        when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(2L, "k-2"))
+                .thenReturn(Optional.empty());
+        when(userRepository.findById(2L)).thenReturn(Optional.of(customer));
+        when(foodListingRepository.findById(11L)).thenReturn(Optional.of(samosa));
+        when(reservationRepository.findActiveIdByCustomerId(2L)).thenReturn(Optional.of(77L));
+
+        assertThatThrownBy(() -> service.addItemToCart(2L, 11L, 1, "k-2"))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("expired");
+
+        verify(foodListingRepository, never()).decrementStockIfAvailable(anyLong(), anyInt(), any());
+        verify(reservationItemRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -182,12 +233,12 @@ class ReservationServiceTest {
         FoodListing lastItem = listing(10L, restaurant, "Last Box", "50.00",
                 Instant.now().plus(Duration.ofHours(2)));
 
-        when(reservationRepository.findHeldByCustomerIdWithDetails(3L)).thenReturn(Optional.empty());
+        when(reservationRepository.findHeldIdByCustomerId(3L)).thenReturn(Optional.empty());
         when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(3L, "c2-key"))
                 .thenReturn(Optional.empty());
         when(userRepository.findById(3L)).thenReturn(Optional.of(customer2));
         when(foodListingRepository.findById(10L)).thenReturn(Optional.of(lastItem));
-        when(reservationRepository.findActiveByCustomerIdWithDetails(3L)).thenReturn(Optional.empty());
+        when(reservationRepository.findActiveIdByCustomerId(3L)).thenReturn(Optional.empty());
         when(reservationRepository.findRecentExpiredAts(eq(3L), eq(ExpiredReason.HOLD_TIMEOUT), any()))
                 .thenReturn(List.of());
         when(foodListingRepository.decrementStockIfAvailable(eq(10L), eq(1), any())).thenReturn(0);
@@ -212,13 +263,15 @@ class ReservationServiceTest {
         FoodListing existingListing = listing(10L, rest1, "Thali", "60.00", Instant.now().plus(Duration.ofHours(2)));
         ReservationItem existingItem = new ReservationItem(activeHold, existingListing, 1, existingListing.getPrice());
 
-        when(reservationRepository.findHeldByCustomerIdWithDetails(2L)).thenReturn(Optional.of(activeHold));
+        when(reservationRepository.findHeldIdByCustomerId(2L)).thenReturn(Optional.of(77L));
+        when(reservationRepository.lockById(77L)).thenReturn(Optional.of(activeHold));
         when(reservationItemRepository.findByReservationIdWithListing(77L)).thenReturn(List.of(existingItem));
         when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(2L, "k-2"))
                 .thenReturn(Optional.empty());
         when(userRepository.findById(2L)).thenReturn(Optional.of(customer));
         when(foodListingRepository.findById(20L)).thenReturn(Optional.of(otherItem));
-        when(reservationRepository.findActiveByCustomerIdWithDetails(2L)).thenReturn(Optional.of(activeHold));
+        when(reservationRepository.findActiveIdByCustomerId(2L)).thenReturn(Optional.of(77L));
+        when(restaurantRepository.findById(5L)).thenReturn(Optional.of(rest1));
 
         assertThatThrownBy(() -> service.addItemToCart(2L, 20L, 1, "k-2"))
                 .isInstanceOf(ConflictException.class)
@@ -236,7 +289,7 @@ class ReservationServiceTest {
         FoodListing closingSoon = listing(10L, restaurant, "Warm Roll", "40.00",
                 Instant.now().plus(Duration.ofMinutes(8)));
 
-        when(reservationRepository.findHeldByCustomerIdWithDetails(2L)).thenReturn(Optional.empty());
+        when(reservationRepository.findHeldIdByCustomerId(2L)).thenReturn(Optional.empty());
         when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(2L, "key-soon"))
                 .thenReturn(Optional.empty());
         when(userRepository.findById(2L)).thenReturn(Optional.of(customer));
@@ -257,12 +310,12 @@ class ReservationServiceTest {
         Restaurant restaurant = approvedRestaurant(5L, owner, admin, "Golden Crust");
         FoodListing listing = listing(10L, restaurant, "Box", "40.00", Instant.now().plus(Duration.ofHours(2)));
 
-        when(reservationRepository.findHeldByCustomerIdWithDetails(2L)).thenReturn(Optional.empty());
+        when(reservationRepository.findHeldIdByCustomerId(2L)).thenReturn(Optional.empty());
         when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(2L, "key-cool"))
                 .thenReturn(Optional.empty());
         when(userRepository.findById(2L)).thenReturn(Optional.of(customer));
         when(foodListingRepository.findById(10L)).thenReturn(Optional.of(listing));
-        when(reservationRepository.findActiveByCustomerIdWithDetails(2L)).thenReturn(Optional.empty());
+        when(reservationRepository.findActiveIdByCustomerId(2L)).thenReturn(Optional.empty());
         when(reservationRepository.findRecentExpiredAts(eq(2L), eq(ExpiredReason.HOLD_TIMEOUT), any()))
                 .thenReturn(List.of(
                         Instant.now().minus(Duration.ofMinutes(2)),
@@ -288,13 +341,13 @@ class ReservationServiceTest {
         ReflectionTestUtils.setField(winner, "id", 55L);
         ReservationItem winnerItem = new ReservationItem(winner, listing, 1, listing.getPrice());
 
-        when(reservationRepository.findHeldByCustomerIdWithDetails(2L)).thenReturn(Optional.empty());
+        when(reservationRepository.findHeldIdByCustomerId(2L)).thenReturn(Optional.empty());
         when(reservationRepository.findByCustomerIdAndIdempotencyKeyWithDetails(2L, "same-key"))
                 .thenReturn(Optional.empty())
                 .thenReturn(Optional.of(winner));
         when(userRepository.findById(2L)).thenReturn(Optional.of(customer));
         when(foodListingRepository.findById(10L)).thenReturn(Optional.of(listing));
-        when(reservationRepository.findActiveByCustomerIdWithDetails(2L)).thenReturn(Optional.empty());
+        when(reservationRepository.findActiveIdByCustomerId(2L)).thenReturn(Optional.empty());
         when(reservationRepository.findRecentExpiredAts(eq(2L), eq(ExpiredReason.HOLD_TIMEOUT), any()))
                 .thenReturn(List.of());
         when(foodListingRepository.decrementStockIfAvailable(eq(10L), eq(1), any())).thenReturn(1);
@@ -325,7 +378,7 @@ class ReservationServiceTest {
                 Instant.now().minus(Duration.ofSeconds(10)));
         ReflectionTestUtils.setField(expiredHold, "id", 102L);
 
-        when(reservationRepository.findByIdWithDetails(102L)).thenReturn(Optional.of(expiredHold));
+        when(reservationRepository.lockById(102L)).thenReturn(Optional.of(expiredHold));
         when(reservationItemRepository.findByReservationIdWithListing(102L))
                 .thenReturn(List.of(
                         new ReservationItem(expiredHold, thali, 2, thali.getPrice()),
@@ -356,9 +409,8 @@ class ReservationServiceTest {
         Reservation placed = new Reservation(customer, restaurant, "qr-placed", "hold-ok", PaymentMethod.CASH);
         ReflectionTestUtils.setField(placed, "id", 101L);
 
-        when(reservationRepository.findByIdWithDetails(101L))
-                .thenReturn(Optional.of(hold))
-                .thenReturn(Optional.of(placed));
+        when(reservationRepository.lockById(101L)).thenReturn(Optional.of(hold));
+        when(reservationRepository.findByIdWithDetails(101L)).thenReturn(Optional.of(placed));
         when(reservationItemRepository.findByReservationIdWithListing(101L))
                 .thenReturn(List.of(new ReservationItem(hold, thali, 2, thali.getPrice())));
         when(qrTokenGenerator.generate()).thenReturn("qr-placed");
