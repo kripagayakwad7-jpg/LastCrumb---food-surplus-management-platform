@@ -33,6 +33,7 @@ lastcrumb:
     expiry-check-interval-ms: ${EXPIRY_CHECK_INTERVAL_MS:60000}
     hold-duration-minutes: 5
     min-minutes-before-pickup-for-hold: 10
+    max-cart-items: 5
     hold-cooldown-threshold: 2
     hold-cooldown-window-minutes: 30
     hold-cooldown-minutes: 10

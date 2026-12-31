@@ -11,11 +11,13 @@ import com.lastcrumb.listing.repository.FoodListingRepository;
 import com.lastcrumb.reservation.dto.PickupVerificationResponse;
 import com.lastcrumb.reservation.dto.ReservationItemResponse;
 import com.lastcrumb.reservation.dto.ReservationResponse;
+import com.lastcrumb.reservation.entity.CartAddRequest;
 import com.lastcrumb.reservation.entity.ExpiredReason;
 import com.lastcrumb.reservation.entity.PaymentMethod;
 import com.lastcrumb.reservation.entity.Reservation;
 import com.lastcrumb.reservation.entity.ReservationItem;
 import com.lastcrumb.reservation.entity.ReservationStatus;
+import com.lastcrumb.reservation.repository.CartAddRequestRepository;
 import com.lastcrumb.reservation.repository.ReservationItemRepository;
 import com.lastcrumb.reservation.repository.ReservationRepository;
 import com.lastcrumb.restaurant.entity.RestaurantStatus;
@@ -44,6 +46,7 @@ public class ReservationService {
 
     private final ReservationRepository reservationRepository;
     private final ReservationItemRepository reservationItemRepository;
+    private final CartAddRequestRepository cartAddRequestRepository;
     private final FoodListingRepository foodListingRepository;
     private final RestaurantRepository restaurantRepository;
     private final UserRepository userRepository;
@@ -52,6 +55,7 @@ public class ReservationService {
     private final TransactionTemplate readTx;
     private final Duration holdDuration;
     private final Duration minBeforePickupForHold;
+    private final int maxCartItems;
     private final int holdCooldownThreshold;
     private final Duration holdCooldownWindow;
     private final Duration holdCooldownDuration;
@@ -59,6 +63,7 @@ public class ReservationService {
     public ReservationService(
             ReservationRepository reservationRepository,
             ReservationItemRepository reservationItemRepository,
+            CartAddRequestRepository cartAddRequestRepository,
             FoodListingRepository foodListingRepository,
             RestaurantRepository restaurantRepository,
             UserRepository userRepository,
@@ -67,6 +72,7 @@ public class ReservationService {
         this(
                 reservationRepository,
                 reservationItemRepository,
+                cartAddRequestRepository,
                 foodListingRepository,
                 restaurantRepository,
                 userRepository,
@@ -74,6 +80,7 @@ public class ReservationService {
                 transactionManager,
                 5,
                 10,
+                5,
                 2,
                 30,
                 10);
@@ -83,6 +90,7 @@ public class ReservationService {
     public ReservationService(
             ReservationRepository reservationRepository,
             ReservationItemRepository reservationItemRepository,
+            CartAddRequestRepository cartAddRequestRepository,
             FoodListingRepository foodListingRepository,
             RestaurantRepository restaurantRepository,
             UserRepository userRepository,
@@ -90,11 +98,13 @@ public class ReservationService {
             PlatformTransactionManager transactionManager,
             @Value("${lastcrumb.reservation.hold-duration-minutes:5}") long holdDurationMinutes,
             @Value("${lastcrumb.reservation.min-minutes-before-pickup-for-hold:10}") long minMinutesBeforePickupForHold,
+            @Value("${lastcrumb.reservation.max-cart-items:5}") int maxCartItems,
             @Value("${lastcrumb.reservation.hold-cooldown-threshold:2}") int holdCooldownThreshold,
             @Value("${lastcrumb.reservation.hold-cooldown-window-minutes:30}") long holdCooldownWindowMinutes,
             @Value("${lastcrumb.reservation.hold-cooldown-minutes:10}") long holdCooldownMinutes) {
         this.reservationRepository = reservationRepository;
         this.reservationItemRepository = reservationItemRepository;
+        this.cartAddRequestRepository = cartAddRequestRepository;
         this.foodListingRepository = foodListingRepository;
         this.restaurantRepository = restaurantRepository;
         this.userRepository = userRepository;
@@ -104,6 +114,7 @@ public class ReservationService {
         this.readTx.setReadOnly(true);
         this.holdDuration = Duration.ofMinutes(holdDurationMinutes);
         this.minBeforePickupForHold = Duration.ofMinutes(minMinutesBeforePickupForHold);
+        this.maxCartItems = maxCartItems;
         this.holdCooldownThreshold = holdCooldownThreshold;
         this.holdCooldownWindow = Duration.ofMinutes(holdCooldownWindowMinutes);
         this.holdCooldownDuration = Duration.ofMinutes(holdCooldownMinutes);
@@ -213,7 +224,7 @@ public class ReservationService {
                 return;
             }
             Long heldId = maybeHeldId.get();
-            // Lock the row first so expiry never races with addItem or placeOrder.
+            // Lock the row first so expiry never races with addItem, cancel, or placeOrder.
             Optional<Reservation> maybeLocked = reservationRepository.lockById(heldId);
             if (maybeLocked.isEmpty()) {
                 return;
@@ -243,7 +254,7 @@ public class ReservationService {
     }
 
     private PlaceOutcome placeOrderInTransaction(Long customerId, Long reservationId, Instant now) {
-        // Lock the row before loading its status or items so concurrent addItem/expiry serialize strictly.
+        // Lock the row before loading its status or items so concurrent addItem/cancel/expiry serialize strictly.
         Reservation reservation = reservationRepository.lockById(reservationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
 
@@ -293,8 +304,9 @@ public class ReservationService {
 
     private Optional<ReservationResponse> findIdempotencyWinner(Long customerId, String idempotencyKey) {
         Optional<ReservationResponse> result = readTx.execute(status ->
-                reservationRepository
-                        .findByCustomerIdAndIdempotencyKeyWithDetails(customerId, idempotencyKey)
+                cartAddRequestRepository
+                        .findReservationIdByCustomerIdAndIdempotencyKey(customerId, idempotencyKey)
+                        .flatMap(reservationRepository::findByIdWithDetails)
                         .map(this::toReservationResponse));
         return result == null ? Optional.empty() : result;
     }
@@ -307,10 +319,13 @@ public class ReservationService {
 
     private CartOutcome addItemToCartInTransaction(
             Long customerId, Long listingId, int qty, String idempotencyKey) {
-        Optional<Reservation> existingByKey = reservationRepository
-                .findByCustomerIdAndIdempotencyKeyWithDetails(customerId, idempotencyKey);
-        if (existingByKey.isPresent()) {
-            return new CartOutcome(toReservationResponse(existingByKey.get()), null);
+        // Check every prior cart-add key first so retrying a timed-out 2nd+ item never double-adds.
+        Optional<Long> existingResId = cartAddRequestRepository
+                .findReservationIdByCustomerIdAndIdempotencyKey(customerId, idempotencyKey);
+        if (existingResId.isPresent()) {
+            Reservation existing = reservationRepository.findByIdWithDetails(existingResId.get())
+                    .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+            return new CartOutcome(toReservationResponse(existing), null);
         }
 
         Instant now = Instant.now();
@@ -342,6 +357,15 @@ public class ReservationService {
             Reservation locked = reservationRepository.lockById(activeId)
                     .orElseThrow(() -> new ConflictException("Your cart changed; please try again."));
 
+            // Re-check idempotency after locking in case a duplicate add committed while waiting.
+            Optional<Long> wonWhileWaiting = cartAddRequestRepository
+                    .findReservationIdByCustomerIdAndIdempotencyKey(customerId, idempotencyKey);
+            if (wonWhileWaiting.isPresent()) {
+                Reservation winner = reservationRepository.findByIdWithDetails(wonWhileWaiting.get())
+                        .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+                return new CartOutcome(toReservationResponse(winner), null);
+            }
+
             if (locked.getStatus() == ReservationStatus.RESERVED) {
                 throw new ConflictException("You already have an active order. Pick it up or cancel it first.");
             }
@@ -371,10 +395,18 @@ public class ReservationService {
                         "Finish or release your cart from " + activeRestaurantName
                                 + " before adding items from " + restaurantName + ".");
             }
+
+            int currentQty = existingItems.stream().mapToInt(ReservationItem::getQty).sum();
+            if (currentQty + qty > maxCartItems) {
+                throw new ConflictException("Cart limit is " + maxCartItems + " items total.");
+            }
             // Keep existingHoldId — hold_expires_at is NEVER restarted when adding more items.
             existingHoldId = activeId;
         } else {
             enforceHoldCooldown(customerId, now);
+            if (qty > maxCartItems) {
+                throw new ConflictException("Cart limit is " + maxCartItems + " items total.");
+            }
         }
 
         // Atomic stock decrement prevents overselling even under 50+ concurrent requests.
@@ -416,6 +448,13 @@ public class ReservationService {
                     unitPrice);
             reservationItemRepository.saveAndFlush(line);
         }
+
+        // Record every add request's key in the same transaction so retries never double-add.
+        CartAddRequest keyRecord = new CartAddRequest(
+                userRepository.getReferenceById(customerId),
+                idempotencyKey,
+                reservationRepository.getReferenceById(targetReservationId));
+        cartAddRequestRepository.saveAndFlush(keyRecord);
 
         Reservation reloaded = reservationRepository.findByIdWithDetails(targetReservationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
@@ -468,7 +507,8 @@ public class ReservationService {
 
     @Transactional
     public void cancelReservation(Long customerId, Long reservationId) {
-        Reservation reservation = reservationRepository.findByIdWithDetails(reservationId)
+        // Lock the row first so concurrent addItem cannot sneak onto the cart after items are read.
+        Reservation reservation = reservationRepository.lockById(reservationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
 
         if (!reservation.getCustomer().getId().equals(customerId)) {

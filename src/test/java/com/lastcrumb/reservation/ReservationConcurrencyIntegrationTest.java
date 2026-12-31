@@ -12,6 +12,7 @@ import com.lastcrumb.listing.entity.FoodListing;
 import com.lastcrumb.listing.repository.FoodListingRepository;
 import com.lastcrumb.listing.service.FoodListingService;
 import com.lastcrumb.reservation.dto.ReservationResponse;
+import com.lastcrumb.reservation.repository.CartAddRequestRepository;
 import com.lastcrumb.reservation.repository.ReservationItemRepository;
 import com.lastcrumb.reservation.repository.ReservationRepository;
 import com.lastcrumb.reservation.service.ReservationExpiryService;
@@ -79,6 +80,8 @@ class ReservationConcurrencyIntegrationTest {
     @Autowired
     private ReservationItemRepository reservationItemRepository;
     @Autowired
+    private CartAddRequestRepository cartAddRequestRepository;
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     private User admin;
@@ -87,6 +90,7 @@ class ReservationConcurrencyIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        cartAddRequestRepository.deleteAll();
         reservationItemRepository.deleteAll();
         reservationRepository.deleteAll();
         foodListingRepository.deleteAll();
@@ -248,6 +252,124 @@ class ReservationConcurrencyIntegrationTest {
         assertThat(foodListingRepository.findById(listing.getId()).orElseThrow().getAvailableQty())
                 .isEqualTo(3);
         assertThat(userRepository.findById(customer.getId()).orElseThrow().getBlockedUntil()).isNull();
+    }
+
+    @Test
+    void concurrentAddAndCancelReturnAllStockToStartingValue() throws Exception {
+        FoodListing item1 = saveListing("Item 1", 3, Instant.now().plus(Duration.ofHours(2)));
+        FoodListing item2 = saveListing("Item 2", 3, Instant.now().plus(Duration.ofHours(2)));
+        User customer = userRepository.save(new User("addcancel@lastcrumb.test", "hash", null, UserRole.CUSTOMER));
+
+        ReservationResponse cart = reservationService.addItemToCart(
+                customer.getId(), item1.getId(), 1, "ac-key-1");
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<?> addFuture = pool.submit(() -> {
+                ready.countDown();
+                try {
+                    start.await();
+                    reservationService.addItemToCart(customer.getId(), item2.getId(), 1, "ac-key-2");
+                } catch (ConflictException ignored) {
+                    // Acceptable when cancel wins the lock first.
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            Future<?> cancelFuture = pool.submit(() -> {
+                ready.countDown();
+                try {
+                    start.await();
+                    reservationService.cancelReservation(customer.getId(), cart.id());
+                } catch (ConflictException ignored) {
+                    // Acceptable only if state already changed.
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            ready.await();
+            start.countDown();
+            addFuture.get();
+            cancelFuture.get();
+        }
+
+        // If add won the lock before cancel, cancel must have restored BOTH items; otherwise cancel won
+        // first and add could not leave orphaned stock on a CANCELLED reservation.
+        assertThat(foodListingRepository.findById(item1.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(3);
+        int item2QtyAfter = foodListingRepository.findById(item2.getId()).orElseThrow().getAvailableQty();
+        if (item2QtyAfter != 3) {
+            // If add created a brand-new HELD cart after cancel committed, cancelling it returns item2 too.
+            reservationService.getActiveCart(customer.getId())
+                    .ifPresent(newCart -> reservationService.cancelReservation(customer.getId(), newCart.id()));
+        }
+        assertThat(foodListingRepository.findById(item1.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(3);
+        assertThat(foodListingRepository.findById(item2.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(3);
+    }
+
+    @Test
+    void retryingSecondItemWithSameKeyAddsOnceAndCancelRestoresExactStock() throws Exception {
+        FoodListing item1 = saveListing("First Item", 4, Instant.now().plus(Duration.ofHours(2)));
+        FoodListing item2 = saveListing("Second Item", 4, Instant.now().plus(Duration.ofHours(2)));
+        User customer = userRepository.save(new User("retry2@lastcrumb.test", "hash", null, UserRole.CUSTOMER));
+
+        ReservationResponse cart = reservationService.addItemToCart(
+                customer.getId(), item1.getId(), 1, "r2-first");
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<ReservationResponse> f1 = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                return reservationService.addItemToCart(customer.getId(), item2.getId(), 1, "r2-second-same");
+            });
+            Future<ReservationResponse> f2 = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                return reservationService.addItemToCart(customer.getId(), item2.getId(), 1, "r2-second-same");
+            });
+            ready.await();
+            start.countDown();
+
+            ReservationResponse r1 = f1.get();
+            ReservationResponse r2 = f2.get();
+            assertThat(r1.id()).isEqualTo(cart.id());
+            assertThat(r2.id()).isEqualTo(cart.id());
+        }
+
+        // Sequential retry with the same key must also be a no-op.
+        ReservationResponse third = reservationService.addItemToCart(
+                customer.getId(), item2.getId(), 1, "r2-second-same");
+        assertThat(third.qty()).isEqualTo(2);
+        assertThat(foodListingRepository.findById(item1.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(3);
+        assertThat(foodListingRepository.findById(item2.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(3);
+
+        reservationService.cancelReservation(customer.getId(), cart.id());
+        assertThat(foodListingRepository.findById(item1.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(4);
+        assertThat(foodListingRepository.findById(item2.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(4);
+    }
+
+    @Test
+    void cartLimitRejectsSixthItemWithoutChangingStock() {
+        FoodListing item1 = saveListing("Bulk Box", 10, Instant.now().plus(Duration.ofHours(2)));
+        User customer = userRepository.save(new User("cap@lastcrumb.test", "hash", null, UserRole.CUSTOMER));
+
+        reservationService.addItemToCart(customer.getId(), item1.getId(), 4, "cap-1");
+        assertThatThrownBy(() ->
+                reservationService.addItemToCart(customer.getId(), item1.getId(), 2, "cap-2"))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("5 items");
+
+        assertThat(foodListingRepository.findById(item1.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(6);
     }
 
     @Test
