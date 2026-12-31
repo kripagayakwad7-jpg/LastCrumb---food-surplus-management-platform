@@ -1,8 +1,8 @@
 package com.lastcrumb.android.ui.detail;
 
-import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
+import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
 import com.lastcrumb.android.R;
@@ -14,7 +14,6 @@ import com.lastcrumb.android.data.storage.TokenStorage;
 import com.lastcrumb.android.databinding.ActivityFoodDetailBinding;
 import com.lastcrumb.android.ui.common.FoodPhotoResolver;
 import com.lastcrumb.android.ui.navigation.RoleNavigator;
-import com.lastcrumb.android.ui.order.MyOrderActivity;
 import java.math.BigDecimal;
 
 public class FoodDetailActivity extends AppCompatActivity {
@@ -81,7 +80,7 @@ public class FoodDetailActivity extends AppCompatActivity {
         viewModel.getUiState().observe(this, state -> {
             binding.tvQty.setText(String.valueOf(state.qty));
             BigDecimal total = unitPrice.multiply(BigDecimal.valueOf(state.qty));
-            binding.btnReserve.setText("Reserve · " + FoodPhotoResolver.formatInr(total));
+            binding.btnReserve.setText("Add to cart · " + FoodPhotoResolver.formatInr(total));
 
             binding.btnReserve.setEnabled(!state.loading);
             binding.btnMinus.setEnabled(!state.loading && state.qty > 1);
@@ -96,8 +95,7 @@ public class FoodDetailActivity extends AppCompatActivity {
             }
 
             if (state.createdReservation != null) {
-                Intent intent = new Intent(this, MyOrderActivity.class);
-                startActivity(intent);
+                Toast.makeText(this, R.string.cart_added_toast, Toast.LENGTH_SHORT).show();
                 finish();
             }
         });

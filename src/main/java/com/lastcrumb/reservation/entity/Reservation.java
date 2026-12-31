@@ -1,7 +1,7 @@
 package com.lastcrumb.reservation.entity;
 
 import com.lastcrumb.auth.entity.User;
-import com.lastcrumb.listing.entity.FoodListing;
+import com.lastcrumb.restaurant.entity.Restaurant;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -13,7 +13,6 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import java.math.BigDecimal;
 import java.time.Instant;
 
 @Entity
@@ -29,20 +28,14 @@ public class Reservation {
     private User customer;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "listing_id", nullable = false)
-    private FoodListing listing;
-
-    @Column(nullable = false)
-    private int qty;
-
-    @Column(name = "unit_price", nullable = false, precision = 10, scale = 2)
-    private BigDecimal unitPrice;
+    @JoinColumn(name = "restaurant_id", nullable = false)
+    private Restaurant restaurant;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private ReservationStatus status;
 
-    @Column(name = "qr_token", nullable = false, unique = true, length = 128)
+    @Column(name = "qr_token", unique = true, length = 128)
     private String qrToken;
 
     @Enumerated(EnumType.STRING)
@@ -55,6 +48,13 @@ public class Reservation {
 
     @Column(name = "idempotency_key", nullable = false, length = 128)
     private String idempotencyKey;
+
+    @Column(name = "hold_expires_at")
+    private Instant holdExpiresAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "expired_reason", length = 20)
+    private ExpiredReason expiredReason;
 
     @Column(name = "completed_at")
     private Instant completedAt;
@@ -73,28 +73,40 @@ public class Reservation {
 
     public Reservation(
             User customer,
-            FoodListing listing,
-            int qty,
-            BigDecimal unitPrice,
+            Restaurant restaurant,
             String qrToken,
             String idempotencyKey,
             PaymentMethod paymentMethod) {
-        if (qty <= 0) {
-            throw new IllegalArgumentException("qty must be positive");
-        }
-        if (unitPrice == null || unitPrice.signum() < 0) {
-            throw new IllegalArgumentException("unitPrice cannot be negative");
-        }
         this.customer = customer;
-        this.listing = listing;
-        this.qty = qty;
-        this.unitPrice = unitPrice;
+        this.restaurant = restaurant;
         this.status = ReservationStatus.RESERVED;
         this.qrToken = qrToken;
         this.paymentMethod = paymentMethod;
         this.paymentStatus = PaymentStatus.PENDING;
         this.idempotencyKey = idempotencyKey;
         this.createdAt = Instant.now();
+    }
+
+    public static Reservation createHold(
+            User customer,
+            Restaurant restaurant,
+            String idempotencyKey,
+            PaymentMethod paymentMethod,
+            Instant holdExpiresAt) {
+        if (holdExpiresAt == null) {
+            throw new IllegalArgumentException("holdExpiresAt is required for a hold");
+        }
+        Reservation r = new Reservation();
+        r.customer = customer;
+        r.restaurant = restaurant;
+        r.status = ReservationStatus.HELD;
+        r.qrToken = null;
+        r.paymentMethod = paymentMethod;
+        r.paymentStatus = PaymentStatus.PENDING;
+        r.idempotencyKey = idempotencyKey;
+        r.holdExpiresAt = holdExpiresAt;
+        r.createdAt = Instant.now();
+        return r;
     }
 
     public Long getId() {
@@ -105,16 +117,8 @@ public class Reservation {
         return customer;
     }
 
-    public FoodListing getListing() {
-        return listing;
-    }
-
-    public int getQty() {
-        return qty;
-    }
-
-    public BigDecimal getUnitPrice() {
-        return unitPrice;
+    public Restaurant getRestaurant() {
+        return restaurant;
     }
 
     public ReservationStatus getStatus() {
@@ -135,6 +139,14 @@ public class Reservation {
 
     public String getIdempotencyKey() {
         return idempotencyKey;
+    }
+
+    public Instant getHoldExpiresAt() {
+        return holdExpiresAt;
+    }
+
+    public ExpiredReason getExpiredReason() {
+        return expiredReason;
     }
 
     public Instant getCompletedAt() {

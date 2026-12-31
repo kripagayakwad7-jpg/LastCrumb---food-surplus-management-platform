@@ -7,11 +7,13 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import com.lastcrumb.android.data.network.ApiClient;
+import com.lastcrumb.android.data.repository.ReservationRepository;
 import com.lastcrumb.android.data.repository.RestaurantRepository;
 import com.lastcrumb.android.data.session.SessionManager;
 import com.lastcrumb.android.data.storage.KeystoreTokenStorage;
 import com.lastcrumb.android.data.storage.TokenStorage;
 import com.lastcrumb.android.databinding.ActivityCustomerHomeBinding;
+import com.lastcrumb.android.ui.common.CartBarController;
 import com.lastcrumb.android.ui.navigation.RoleNavigator;
 import com.lastcrumb.android.ui.order.MyOrderActivity;
 
@@ -19,6 +21,7 @@ public class CustomerHomeActivity extends AppCompatActivity {
 
     private ActivityCustomerHomeBinding binding;
     private CustomerHomeViewModel viewModel;
+    private CartBarController cartBarController;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,6 +62,10 @@ public class CustomerHomeActivity extends AppCompatActivity {
         viewModel = new ViewModelProvider(this, new CustomerHomeViewModelFactory(repository))
                 .get(CustomerHomeViewModel.class);
 
+        ReservationRepository reservationRepo =
+                new ReservationRepository(ApiClient.createReservationApi(tokenStorage));
+        cartBarController = new CartBarController(this, reservationRepo, binding.cartBar.getRoot());
+
         viewModel.getUiState().observe(this, state -> {
             binding.progressBar.setVisibility(state.loading ? View.VISIBLE : View.GONE);
             binding.layoutEmpty.setVisibility(state.isEmpty() ? View.VISIBLE : View.GONE);
@@ -77,7 +84,10 @@ public class CustomerHomeActivity extends AppCompatActivity {
 
         binding.btnMyOrder.setOnClickListener(v ->
                 startActivity(new Intent(this, MyOrderActivity.class)));
-        binding.btnRefresh.setOnClickListener(v -> viewModel.loadRestaurants());
+        binding.btnRefresh.setOnClickListener(v -> {
+            viewModel.loadRestaurants();
+            cartBarController.refresh();
+        });
         binding.btnRetry.setOnClickListener(v -> viewModel.loadRestaurants());
         binding.btnSignOut.setOnClickListener(v -> {
             tokenStorage.clear();
@@ -90,6 +100,25 @@ public class CustomerHomeActivity extends AppCompatActivity {
         super.onResume();
         if (viewModel != null) {
             viewModel.loadRestaurants();
+        }
+        if (cartBarController != null) {
+            cartBarController.refresh();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (cartBarController != null) {
+            cartBarController.stop();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (cartBarController != null) {
+            cartBarController.stop();
         }
     }
 }

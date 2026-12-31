@@ -12,19 +12,19 @@ public class MyOrderViewModel extends ViewModel {
 
     public static class UiState {
         public final boolean loading;
-        public final boolean cancelling;
+        public final boolean busyAction;
         public final Reservation reservation;
         public final String loadError;
         public final String actionError;
 
         public UiState(
                 boolean loading,
-                boolean cancelling,
+                boolean busyAction,
                 Reservation reservation,
                 String loadError,
                 String actionError) {
             this.loading = loading;
-            this.cancelling = cancelling;
+            this.busyAction = busyAction;
             this.reservation = reservation;
             this.loadError = loadError;
             this.actionError = actionError;
@@ -63,10 +63,44 @@ public class MyOrderViewModel extends ViewModel {
         });
     }
 
+    public void placeCurrentOrder() {
+        UiState current = uiState.getValue();
+        if (current == null || current.busyAction || current.reservation == null
+                || current.reservation.status != ReservationStatus.HELD) {
+            return;
+        }
+        Reservation target = current.reservation;
+        uiState.setValue(new UiState(false, true, target, null, null));
+
+        reservationRepository.placeActiveCart(new ReservationRepository.ReserveCallback() {
+            @Override
+            public void onSuccess(Reservation placed) {
+                uiState.postValue(new UiState(false, false, placed, null, null));
+            }
+
+            @Override
+            public void onError(String message) {
+                // Refresh from server so an expired hold switches cleanly to EXPIRED.
+                reservationRepository.loadMyReservations(new ReservationRepository.ListCallback() {
+                    @Override
+                    public void onSuccess(List<Reservation> reservations) {
+                        uiState.postValue(new UiState(false, false, pickOrderToShow(reservations), null, message));
+                    }
+
+                    @Override
+                    public void onError(String ignored) {
+                        uiState.postValue(new UiState(false, false, target, null, message));
+                    }
+                });
+            }
+        });
+    }
+
     public void cancelCurrentOrder() {
         UiState current = uiState.getValue();
-        if (current == null || current.cancelling || current.reservation == null
-                || current.reservation.status != ReservationStatus.RESERVED) {
+        if (current == null || current.busyAction || current.reservation == null
+                || (current.reservation.status != ReservationStatus.HELD
+                        && current.reservation.status != ReservationStatus.RESERVED)) {
             return;
         }
         Reservation target = current.reservation;
@@ -90,7 +124,7 @@ public class MyOrderViewModel extends ViewModel {
             return null;
         }
         for (Reservation r : reservations) {
-            if (r.status == ReservationStatus.RESERVED) {
+            if (r.status == ReservationStatus.HELD || r.status == ReservationStatus.RESERVED) {
                 return r;
             }
         }

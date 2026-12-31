@@ -21,7 +21,6 @@ import com.lastcrumb.listing.dto.ListingResponse;
 import com.lastcrumb.listing.dto.UpdateListingRequest;
 import com.lastcrumb.listing.entity.FoodListing;
 import com.lastcrumb.listing.repository.FoodListingRepository;
-import com.lastcrumb.reservation.entity.ReservationStatus;
 import com.lastcrumb.reservation.repository.ReservationRepository;
 import com.lastcrumb.restaurant.entity.Restaurant;
 import com.lastcrumb.restaurant.repository.RestaurantRepository;
@@ -146,8 +145,7 @@ class FoodListingServiceTest {
 
         when(userRepository.findById(1L)).thenReturn(Optional.of(owner));
         when(foodListingRepository.findByIdWithRestaurantAndOwner(10L)).thenReturn(Optional.of(listing));
-        when(reservationRepository.existsByListingIdAndStatus(10L, ReservationStatus.RESERVED))
-                .thenReturn(false);
+        when(reservationRepository.existsActiveByListingId(10L)).thenReturn(false);
         when(foodListingRepository.updateIfVersionMatches(
                 eq(10L), eq(0L), eq("Updated"), any(), any(), eq(new BigDecimal("45.00")),
                 eq(5), eq(5), eq(prep), eq(deadline))).thenReturn(0);
@@ -194,8 +192,7 @@ class FoodListingServiceTest {
 
         when(userRepository.findById(1L)).thenReturn(Optional.of(owner));
         when(foodListingRepository.findByIdWithRestaurantAndOwner(10L)).thenReturn(Optional.of(listing));
-        when(reservationRepository.existsByListingIdAndStatus(10L, ReservationStatus.RESERVED))
-                .thenReturn(true);
+        when(reservationRepository.existsActiveByListingId(10L)).thenReturn(true);
 
         assertThatThrownBy(() -> service.updateListing(1L, 10L, new UpdateListingRequest(
                 1L, "Shortened", null, null, new BigDecimal("50.00"), 5,

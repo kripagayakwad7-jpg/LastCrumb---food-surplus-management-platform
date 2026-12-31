@@ -12,6 +12,7 @@ import com.lastcrumb.listing.entity.FoodListing;
 import com.lastcrumb.listing.repository.FoodListingRepository;
 import com.lastcrumb.listing.service.FoodListingService;
 import com.lastcrumb.reservation.dto.ReservationResponse;
+import com.lastcrumb.reservation.repository.ReservationItemRepository;
 import com.lastcrumb.reservation.repository.ReservationRepository;
 import com.lastcrumb.reservation.service.ReservationExpiryService;
 import com.lastcrumb.reservation.service.ReservationService;
@@ -76,6 +77,8 @@ class ReservationConcurrencyIntegrationTest {
     @Autowired
     private ReservationRepository reservationRepository;
     @Autowired
+    private ReservationItemRepository reservationItemRepository;
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     private User admin;
@@ -84,6 +87,7 @@ class ReservationConcurrencyIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        reservationItemRepository.deleteAll();
         reservationRepository.deleteAll();
         foodListingRepository.deleteAll();
         restaurantRepository.deleteAll();
@@ -203,7 +207,9 @@ class ReservationConcurrencyIntegrationTest {
         FoodListing listing = saveListing("Evening Box", 3, Instant.now().plus(Duration.ofMinutes(30)));
         User customer = userRepository.save(new User("expire@lastcrumb.test", "hash", null, UserRole.CUSTOMER));
 
-        reservationService.createReservation(customer.getId(), listing.getId(), 2, "exp-key");
+        ReservationResponse hold = reservationService.createReservation(
+                customer.getId(), listing.getId(), 2, "exp-key");
+        reservationService.placeOrder(customer.getId(), hold.id());
         assertThat(foodListingRepository.findById(listing.getId()).orElseThrow().getAvailableQty())
                 .isEqualTo(1);
 
@@ -220,6 +226,28 @@ class ReservationConcurrencyIntegrationTest {
         assertThat(secondRun).isZero();
         assertThat(foodListingRepository.findById(listing.getId()).orElseThrow().getAvailableQty())
                 .isEqualTo(3);
+    }
+
+    @Test
+    void expiredHoldRestoresStockOnceWithoutNoShowPenalty() {
+        FoodListing listing = saveListing("Held Box", 3, Instant.now().plus(Duration.ofHours(2)));
+        User customer = userRepository.save(new User("holdexp@lastcrumb.test", "hash", null, UserRole.CUSTOMER));
+
+        ReservationResponse hold = reservationService.createReservation(
+                customer.getId(), listing.getId(), 2, "hold-exp-key");
+        assertThat(hold.qrToken()).isNull();
+        assertThat(foodListingRepository.findById(listing.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(1);
+
+        jdbcTemplate.update(
+                "UPDATE reservations SET hold_expires_at = now() - interval '1 minute' WHERE id = ?",
+                hold.id());
+
+        assertThat(expiryService.expireOverdueReservations()).isEqualTo(1);
+        assertThat(expiryService.expireOverdueReservations()).isZero();
+        assertThat(foodListingRepository.findById(listing.getId()).orElseThrow().getAvailableQty())
+                .isEqualTo(3);
+        assertThat(userRepository.findById(customer.getId()).orElseThrow().getBlockedUntil()).isNull();
     }
 
     @Test

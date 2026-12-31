@@ -9,14 +9,25 @@ import com.lastcrumb.common.exception.ResourceNotFoundException;
 import com.lastcrumb.listing.entity.FoodListing;
 import com.lastcrumb.listing.repository.FoodListingRepository;
 import com.lastcrumb.reservation.dto.PickupVerificationResponse;
+import com.lastcrumb.reservation.dto.ReservationItemResponse;
 import com.lastcrumb.reservation.dto.ReservationResponse;
+import com.lastcrumb.reservation.entity.ExpiredReason;
 import com.lastcrumb.reservation.entity.PaymentMethod;
 import com.lastcrumb.reservation.entity.Reservation;
+import com.lastcrumb.reservation.entity.ReservationItem;
+import com.lastcrumb.reservation.entity.ReservationStatus;
+import com.lastcrumb.reservation.repository.ReservationItemRepository;
 import com.lastcrumb.reservation.repository.ReservationRepository;
 import com.lastcrumb.restaurant.entity.RestaurantStatus;
+import com.lastcrumb.restaurant.repository.RestaurantRepository;
+import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -24,69 +35,243 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Handles customer reservations, cancellations, and restaurant QR pickup verification.
- * Expiry runs separately in {@link ReservationExpiryService}.
+ * Handles multi-item customer carts with a 5-minute server-controlled checkout hold (HELD),
+ * order placement (RESERVED + pickup QR), cancellations, and restaurant QR verification.
+ * Scheduled expiry runs separately in {@link ReservationExpiryService}.
  */
 @Service
 public class ReservationService {
 
     private final ReservationRepository reservationRepository;
+    private final ReservationItemRepository reservationItemRepository;
     private final FoodListingRepository foodListingRepository;
+    private final RestaurantRepository restaurantRepository;
     private final UserRepository userRepository;
     private final QrTokenGenerator qrTokenGenerator;
     private final TransactionTemplate writeTx;
     private final TransactionTemplate readTx;
+    private final Duration holdDuration;
+    private final Duration minBeforePickupForHold;
+    private final int holdCooldownThreshold;
+    private final Duration holdCooldownWindow;
+    private final Duration holdCooldownDuration;
 
     public ReservationService(
             ReservationRepository reservationRepository,
+            ReservationItemRepository reservationItemRepository,
             FoodListingRepository foodListingRepository,
+            RestaurantRepository restaurantRepository,
             UserRepository userRepository,
             QrTokenGenerator qrTokenGenerator,
             PlatformTransactionManager transactionManager) {
+        this(
+                reservationRepository,
+                reservationItemRepository,
+                foodListingRepository,
+                restaurantRepository,
+                userRepository,
+                qrTokenGenerator,
+                transactionManager,
+                5,
+                10,
+                2,
+                30,
+                10);
+    }
+
+    @Autowired
+    public ReservationService(
+            ReservationRepository reservationRepository,
+            ReservationItemRepository reservationItemRepository,
+            FoodListingRepository foodListingRepository,
+            RestaurantRepository restaurantRepository,
+            UserRepository userRepository,
+            QrTokenGenerator qrTokenGenerator,
+            PlatformTransactionManager transactionManager,
+            @Value("${lastcrumb.reservation.hold-duration-minutes:5}") long holdDurationMinutes,
+            @Value("${lastcrumb.reservation.min-minutes-before-pickup-for-hold:10}") long minMinutesBeforePickupForHold,
+            @Value("${lastcrumb.reservation.hold-cooldown-threshold:2}") int holdCooldownThreshold,
+            @Value("${lastcrumb.reservation.hold-cooldown-window-minutes:30}") long holdCooldownWindowMinutes,
+            @Value("${lastcrumb.reservation.hold-cooldown-minutes:10}") long holdCooldownMinutes) {
         this.reservationRepository = reservationRepository;
+        this.reservationItemRepository = reservationItemRepository;
         this.foodListingRepository = foodListingRepository;
+        this.restaurantRepository = restaurantRepository;
         this.userRepository = userRepository;
         this.qrTokenGenerator = qrTokenGenerator;
         this.writeTx = new TransactionTemplate(transactionManager);
         this.readTx = new TransactionTemplate(transactionManager);
         this.readTx.setReadOnly(true);
+        this.holdDuration = Duration.ofMinutes(holdDurationMinutes);
+        this.minBeforePickupForHold = Duration.ofMinutes(minMinutesBeforePickupForHold);
+        this.holdCooldownThreshold = holdCooldownThreshold;
+        this.holdCooldownWindow = Duration.ofMinutes(holdCooldownWindowMinutes);
+        this.holdCooldownDuration = Duration.ofMinutes(holdCooldownMinutes);
     }
 
     /**
-     * Critical v1 flow. Always pass {@code customerId} from the verified JWT, never from the body.
-     *
-     * <p>Runs the stock decrement + reservation insert in a single transaction. If a concurrent
-     * request with the same idempotency key wins the race, catches the constraint failure outside
-     * the rolled-back transaction and returns the winning reservation in a fresh read transaction.
+     * Legacy single-item entry point — delegates to {@link #addItemToCart(Long, Long, int, String)}.
      */
     public ReservationResponse createReservation(
             Long customerId, Long listingId, int qty, String idempotencyKey) {
-        if (qty <= 0) {
-            throw new IllegalArgumentException("Quantity must be positive");
-        }
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new IllegalArgumentException("Idempotency key is required");
         }
+        return addItemToCart(customerId, listingId, qty, idempotencyKey);
+    }
+
+    /**
+     * Adds an item to the customer's 5-minute HELD cart (or starts a new cart if none exists).
+     * Never resets {@code hold_expires_at} when adding more items to an active cart.
+     */
+    public ReservationResponse addItemToCart(
+            Long customerId, Long listingId, int qty, String rawIdempotencyKey) {
+        if (qty <= 0) {
+            throw new IllegalArgumentException("Quantity must be positive");
+        }
+        String idempotencyKey = (rawIdempotencyKey == null || rawIdempotencyKey.isBlank())
+                ? UUID.randomUUID().toString()
+                : rawIdempotencyKey.trim();
+
+        // Lazily clear an overdue HELD cart in its own committed transaction before attempting a new add.
+        expireOverdueHoldIfPresent(customerId, Instant.now());
 
         try {
             return writeTx.execute(
-                    status -> createReservationInTransaction(customerId, listingId, qty, idempotencyKey));
+                    status -> addItemToCartInTransaction(customerId, listingId, qty, idempotencyKey));
         } catch (DataIntegrityViolationException ex) {
             return findIdempotencyWinner(customerId, idempotencyKey)
-                    .orElseThrow(() -> new ConflictException("Customer already has an active reservation"));
+                    .orElseThrow(() -> new ConflictException("Customer already has an active cart or reservation"));
         } catch (StockUnavailableException ex) {
-            // If two identical requests raced for the last item, the winner blocked our UPDATE,
-            // committed its row, and made available_qty=0. Look it up in a fresh read transaction.
             return findIdempotencyWinner(customerId, idempotencyKey)
                     .orElseThrow(() -> new ConflictException(ex.getMessage()));
         }
+    }
+
+    /**
+     * Returns the customer's currently HELD cart, lazily expiring it first if overdue.
+     */
+    public Optional<ReservationResponse> getActiveCart(Long customerId) {
+        requireActiveCustomer(customerId, "Only customer accounts can view their cart");
+        expireOverdueHoldIfPresent(customerId, Instant.now());
+        Optional<ReservationResponse> active = readTx.execute(status ->
+                reservationRepository.findHeldByCustomerIdWithDetails(customerId)
+                        .map(this::toReservationResponse));
+        return active == null ? Optional.empty() : active;
+    }
+
+    /**
+     * Places the customer's active HELD cart via {@code POST /api/v1/cart/place}.
+     */
+    public ReservationResponse placeActiveCart(Long customerId) {
+        requireActiveCustomer(customerId, "Only customer accounts can place an order");
+        Long heldId = readTx.execute(status ->
+                reservationRepository.findHeldByCustomerIdWithDetails(customerId)
+                        .map(Reservation::getId)
+                        .orElse(null));
+        if (heldId == null) {
+            throw new ResourceNotFoundException("No active cart to place");
+        }
+        return placeOrder(customerId, heldId);
+    }
+
+    /**
+     * Verifies the hold has not expired (even if the scheduled sweep has not run yet),
+     * transitions HELD -> RESERVED, and generates the pickup QR token.
+     */
+    public ReservationResponse placeOrder(Long customerId, Long reservationId) {
+        Instant now = Instant.now();
+        PlaceOutcome outcome = writeTx.execute(status -> placeOrderInTransaction(customerId, reservationId, now));
+        if (outcome == null) {
+            throw new ConflictException("Could not place order; please try again");
+        }
+        if (outcome.expiredErrorMessage() != null) {
+            throw new ConflictException(outcome.expiredErrorMessage());
+        }
+        return outcome.reservation();
+    }
+
+    private record PlaceOutcome(ReservationResponse reservation, String expiredErrorMessage) {
+    }
+
+    private void expireOverdueHoldIfPresent(Long customerId, Instant now) {
+        writeTx.executeWithoutResult(status -> {
+            Optional<Reservation> maybeHeld = reservationRepository.findHeldByCustomerIdWithDetails(customerId);
+            if (maybeHeld.isEmpty()) {
+                return;
+            }
+            Reservation held = maybeHeld.get();
+            List<ReservationItem> items = reservationItemRepository.findByReservationIdWithListing(held.getId());
+            boolean holdExpired = held.getHoldExpiresAt() == null || !held.getHoldExpiresAt().isAfter(now);
+            boolean anyItemDeadlinePassed = items.stream()
+                    .anyMatch(item -> !item.getListing().getPickupDeadline().isAfter(now));
+            if (holdExpired || anyItemDeadlinePassed) {
+                expireHoldAndRestoreItems(held.getId(), items, now);
+            }
+        });
+    }
+
+    private int expireHoldAndRestoreItems(Long reservationId, List<ReservationItem> items, Instant now) {
+        int updated = reservationRepository.markExpiredIfHeld(reservationId, now);
+        if (updated == 1) {
+            for (ReservationItem item : items) {
+                foodListingRepository.restoreStock(item.getListing().getId(), item.getQty());
+            }
+        }
+        return updated;
+    }
+
+    private PlaceOutcome placeOrderInTransaction(Long customerId, Long reservationId, Instant now) {
+        Reservation reservation = reservationRepository.findByIdWithDetails(reservationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+
+        if (!reservation.getCustomer().getId().equals(customerId)) {
+            throw new ForbiddenOperationException("Cannot place another customer's order");
+        }
+        if (reservation.getStatus() == ReservationStatus.RESERVED) {
+            return new PlaceOutcome(toReservationResponse(reservation), null);
+        }
+        if (reservation.getStatus() != ReservationStatus.HELD) {
+            throw new ConflictException("Reservation is already " + reservation.getStatus().name().toLowerCase());
+        }
+
+        List<ReservationItem> items = reservationItemRepository.findByReservationIdWithListing(reservationId);
+        if (items.isEmpty()) {
+            throw new ConflictException("Your cart is empty");
+        }
+
+        boolean holdExpired = reservation.getHoldExpiresAt() == null || !reservation.getHoldExpiresAt().isAfter(now);
+        boolean deadlinePassed = items.stream()
+                .anyMatch(item -> !item.getListing().getPickupDeadline().isAfter(now));
+        if (holdExpired || deadlinePassed) {
+            expireHoldAndRestoreItems(reservationId, items, now);
+            String message = holdExpired
+                    ? "Your 5-minute hold expired. Please reserve again."
+                    : "Pickup deadline has passed for an item in your cart.";
+            return new PlaceOutcome(null, message);
+        }
+
+        String qrToken = qrTokenGenerator.generate();
+        int updated = reservationRepository.markReservedIfHeld(reservationId, qrToken, now);
+        if (updated != 1) {
+            Reservation reloaded = reservationRepository.findByIdWithDetails(reservationId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+            if (reloaded.getStatus() == ReservationStatus.RESERVED) {
+                return new PlaceOutcome(toReservationResponse(reloaded), null);
+            }
+            throw new ConflictException("Your hold expired or was cancelled before placing the order");
+        }
+
+        Reservation placed = reservationRepository.findByIdWithDetails(reservationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+        return new PlaceOutcome(toReservationResponse(placed), null);
     }
 
     private Optional<ReservationResponse> findIdempotencyWinner(Long customerId, String idempotencyKey) {
         Optional<ReservationResponse> result = readTx.execute(status ->
                 reservationRepository
                         .findByCustomerIdAndIdempotencyKeyWithDetails(customerId, idempotencyKey)
-                        .map(ReservationResponse::from));
+                        .map(this::toReservationResponse));
         return result == null ? Optional.empty() : result;
     }
 
@@ -96,23 +281,16 @@ public class ReservationService {
         }
     }
 
-    private ReservationResponse createReservationInTransaction(
+    private ReservationResponse addItemToCartInTransaction(
             Long customerId, Long listingId, int qty, String idempotencyKey) {
-        Optional<Reservation> existing = reservationRepository
+        Optional<Reservation> existingByKey = reservationRepository
                 .findByCustomerIdAndIdempotencyKeyWithDetails(customerId, idempotencyKey);
-        if (existing.isPresent()) {
-            return ReservationResponse.from(existing.get());
+        if (existingByKey.isPresent()) {
+            return toReservationResponse(existingByKey.get());
         }
 
         Instant now = Instant.now();
-        User customer = userRepository.findById(customerId)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-        if (customer.getRole() != UserRole.CUSTOMER) {
-            throw new ForbiddenOperationException("Only customer accounts can reserve food");
-        }
-        if (!customer.isEligibleToReserve(now)) {
-            throw new ForbiddenOperationException("Account is blocked or deleted");
-        }
+        requireActiveCustomer(customerId, "Only customer accounts can reserve food");
 
         FoodListing listing = foodListingRepository.findById(listingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Food listing not found"));
@@ -120,45 +298,109 @@ public class ReservationService {
             throw new ConflictException("Restaurant is not approved");
         }
 
-        // Snapshot scalar/display fields before the @Modifying query clears the persistence context.
-        String listingTitle = listing.getTitle();
         Long restaurantId = listing.getRestaurant().getId();
         String restaurantName = listing.getRestaurant().getName();
-        var unitPrice = listing.getPrice();
+        BigDecimal unitPrice = listing.getPrice();
         Instant pickupDeadline = listing.getPickupDeadline();
 
-        // Atomic stock update prevents overselling even under 50+ concurrent requests.
-        int updated = foodListingRepository.decrementStockIfAvailable(listingId, qty, now);
-        if (updated != 1) {
-            throw new StockUnavailableException("Not enough stock or pickup deadline has passed");
+        Instant minAllowedDeadline = now.plus(minBeforePickupForHold);
+        if (!pickupDeadline.isAfter(minAllowedDeadline)) {
+            throw new ConflictException(
+                    "Too close to pickup deadline to start a hold (at least "
+                            + minBeforePickupForHold.toMinutes() + " minutes required)");
         }
 
-        Reservation reservation = new Reservation(
-                userRepository.getReferenceById(customerId),
-                foodListingRepository.getReferenceById(listingId),
-                qty,
-                unitPrice,
-                qrTokenGenerator.generate(),
-                idempotencyKey,
-                PaymentMethod.CASH);
+        // Snapshot active cart/order state before @Modifying clears the persistence context.
+        Optional<Reservation> maybeActive = reservationRepository.findActiveByCustomerIdWithDetails(customerId);
+        Long existingHoldId = null;
+        if (maybeActive.isPresent()) {
+            Reservation active = maybeActive.get();
+            if (active.getStatus() == ReservationStatus.RESERVED) {
+                throw new ConflictException("You already have an active order. Pick it up or cancel it first.");
+            }
+            if (!active.getRestaurant().getId().equals(restaurantId)) {
+                throw new ConflictException(
+                        "Finish or release your cart from " + active.getRestaurant().getName()
+                                + " before adding items from " + restaurantName + ".");
+            }
+            // Keep existingHoldId — hold_expires_at is NEVER restarted when adding more items.
+            existingHoldId = active.getId();
+        } else {
+            enforceHoldCooldown(customerId, now);
+        }
 
-        // saveAndFlush forces the INSERT now so constraint violations roll back stock decrement in this tx.
-        Reservation saved = reservationRepository.saveAndFlush(reservation);
-        return new ReservationResponse(
-                saved.getId(),
-                customerId,
-                listingId,
-                listingTitle,
-                restaurantId,
-                restaurantName,
-                saved.getQty(),
-                saved.getUnitPrice(),
-                saved.getStatus(),
-                saved.getQrToken(),
-                saved.getPaymentMethod(),
-                saved.getPaymentStatus(),
-                pickupDeadline,
-                saved.getCreatedAt());
+        // Atomic stock decrement prevents overselling even under 50+ concurrent requests.
+        int updated = foodListingRepository.decrementStockIfAvailable(listingId, qty, minAllowedDeadline);
+        if (updated != 1) {
+            throw new StockUnavailableException("Not enough stock or pickup deadline is too soon");
+        }
+
+        Long targetReservationId;
+        if (existingHoldId != null) {
+            targetReservationId = existingHoldId;
+            Optional<ReservationItem> maybeLine =
+                    reservationItemRepository.findByReservationIdAndListingId(targetReservationId, listingId);
+            if (maybeLine.isPresent()) {
+                maybeLine.get().addQty(qty);
+                reservationItemRepository.flush();
+            } else {
+                ReservationItem newLine = new ReservationItem(
+                        reservationRepository.getReferenceById(targetReservationId),
+                        foodListingRepository.getReferenceById(listingId),
+                        qty,
+                        unitPrice);
+                reservationItemRepository.saveAndFlush(newLine);
+            }
+        } else {
+            Reservation hold = Reservation.createHold(
+                    userRepository.getReferenceById(customerId),
+                    restaurantRepository.getReferenceById(restaurantId),
+                    idempotencyKey,
+                    PaymentMethod.CASH,
+                    now.plus(holdDuration));
+            Reservation savedHold = reservationRepository.saveAndFlush(hold);
+            targetReservationId = savedHold.getId();
+
+            ReservationItem line = new ReservationItem(
+                    savedHold,
+                    foodListingRepository.getReferenceById(listingId),
+                    qty,
+                    unitPrice);
+            reservationItemRepository.saveAndFlush(line);
+        }
+
+        Reservation reloaded = reservationRepository.findByIdWithDetails(targetReservationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+        return toReservationResponse(reloaded);
+    }
+
+    private void enforceHoldCooldown(Long customerId, Instant now) {
+        if (holdCooldownThreshold <= 0 || holdCooldownDuration.isZero() || holdCooldownDuration.isNegative()) {
+            return;
+        }
+        List<Instant> recentExpiredHolds = reservationRepository.findRecentExpiredAts(
+                customerId, ExpiredReason.HOLD_TIMEOUT, now.minus(holdCooldownWindow));
+        if (recentExpiredHolds.size() >= holdCooldownThreshold) {
+            Instant cooldownUntil = recentExpiredHolds.getFirst().plus(holdCooldownDuration);
+            if (now.isBefore(cooldownUntil)) {
+                long minutesLeft = Math.max(1L, Duration.between(now, cooldownUntil).toMinutes() + 1);
+                throw new ConflictException(
+                        "Too many expired holds. Please wait about " + minutesLeft
+                                + " min before starting a new hold.");
+            }
+        }
+    }
+
+    private User requireActiveCustomer(Long customerId, String roleError) {
+        User customer = userRepository.findById(customerId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        if (customer.getRole() != UserRole.CUSTOMER) {
+            throw new ForbiddenOperationException(roleError);
+        }
+        if (!customer.isEligibleToReserve(Instant.now())) {
+            throw new ForbiddenOperationException("Account is blocked or deleted");
+        }
+        return customer;
     }
 
     @Transactional(readOnly = true)
@@ -172,41 +414,47 @@ public class ReservationService {
             throw new ForbiddenOperationException("Only customer accounts can view their reservations");
         }
         return reservationRepository.findByCustomerIdWithDetails(customerId).stream()
-                .map(ReservationResponse::from)
+                .map(this::toReservationResponse)
                 .toList();
     }
 
     @Transactional
     public void cancelReservation(Long customerId, Long reservationId) {
-        Reservation reservation = reservationRepository.findByIdWithListing(reservationId)
+        Reservation reservation = reservationRepository.findByIdWithDetails(reservationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
 
         if (!reservation.getCustomer().getId().equals(customerId)) {
             throw new ForbiddenOperationException("Cannot cancel another customer's reservation");
         }
 
+        List<ReservationItem> items = reservationItemRepository.findByReservationIdWithListing(reservationId);
         Instant now = Instant.now();
-        if (!reservation.getListing().getPickupDeadline().isAfter(now)) {
+        boolean anyDeadlinePassed = items.stream()
+                .anyMatch(item -> !item.getListing().getPickupDeadline().isAfter(now));
+        if (reservation.getStatus() == ReservationStatus.RESERVED && anyDeadlinePassed) {
             throw new ConflictException("Cannot cancel after pickup deadline");
         }
 
-        Long listingId = reservation.getListing().getId();
-        int qty = reservation.getQty();
-
-        // Stock is restored strictly once — only if this update flips RESERVED -> CANCELLED.
-        int updated = reservationRepository.markCancelledIfReserved(reservationId, now);
+        // Stock is restored strictly once — only if this update flips HELD/RESERVED -> CANCELLED.
+        int updated = reservationRepository.markCancelledIfActive(reservationId, now);
         if (updated != 1) {
             throw new ConflictException("Reservation is already in a final state");
         }
 
-        foodListingRepository.restoreStock(listingId, qty);
+        for (ReservationItem item : items) {
+            foodListingRepository.restoreStock(item.getListing().getId(), item.getQty());
+        }
     }
 
     @Transactional(readOnly = true)
     public PickupVerificationResponse verifyPickup(Long restaurantOwnerId, String qrToken) {
         Instant now = Instant.now();
         Reservation reservation = loadAndValidatePickup(restaurantOwnerId, qrToken, now);
-        return PickupVerificationResponse.from(reservation);
+        List<ReservationItemResponse> items = reservationItemRepository
+                .findByReservationIdWithListing(reservation.getId()).stream()
+                .map(ReservationItemResponse::from)
+                .toList();
+        return PickupVerificationResponse.from(reservation, items);
     }
 
     @Transactional
@@ -224,20 +472,30 @@ public class ReservationService {
         Reservation reservation = reservationRepository.findByQrTokenWithRestaurant(qrToken)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation not found for QR token"));
 
-        var restaurant = reservation.getListing().getRestaurant();
-        Long ownerId = restaurant.getOwner().getId();
-        if (!ownerId.equals(restaurantOwnerId)) {
+        var restaurant = reservation.getRestaurant();
+        if (!restaurant.getOwner().getId().equals(restaurantOwnerId)) {
             throw new ForbiddenOperationException("You do not own the restaurant for this reservation");
         }
         if (restaurant.getStatus() != RestaurantStatus.APPROVED) {
             throw new ConflictException("Restaurant is not approved");
         }
-        if (!reservation.getListing().getPickupDeadline().isAfter(now)) {
+        List<ReservationItem> items = reservationItemRepository.findByReservationIdWithListing(reservation.getId());
+        boolean anyDeadlinePassed = items.stream()
+                .anyMatch(item -> !item.getListing().getPickupDeadline().isAfter(now));
+        if (anyDeadlinePassed) {
             throw new ConflictException("Pickup deadline has passed");
         }
-        if (reservation.getStatus().isFinal()) {
-            throw new ConflictException("Reservation is already completed, cancelled, or expired");
+        if (reservation.getStatus() != ReservationStatus.RESERVED) {
+            throw new ConflictException("Reservation is already completed, cancelled, expired, or not yet placed");
         }
         return reservation;
+    }
+
+    private ReservationResponse toReservationResponse(Reservation reservation) {
+        List<ReservationItemResponse> items = reservationItemRepository
+                .findByReservationIdWithListing(reservation.getId()).stream()
+                .map(ReservationItemResponse::from)
+                .toList();
+        return ReservationResponse.from(reservation, items);
     }
 }

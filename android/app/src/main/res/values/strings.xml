@@ -36,6 +36,13 @@
     <string name="detail_quantity">Quantity</string>
     <string name="detail_allergens_unknown">Not specified</string>
     <string name="order_ready_title">Ready for pickup</string>
+    <string name="order_held_title">Held for checkout</string>
+    <string name="order_held_subtitle">Place your order before the timer ends to get your pickup QR.</string>
+    <string name="order_place_button">Place order</string>
+    <string name="cart_bar_action">View cart &amp; place →</string>
+    <string name="cart_added_toast">Added to cart (held for 5 min)</string>
+    <string name="order_cancel_hold_button">Release hold</string>
+    <string name="order_hold_expired_label">Hold expired</string>
     <string name="order_completed_title">Picked up</string>
     <string name="order_cancelled_title">Reservation cancelled</string>
     <string name="order_expired_title">Reservation expired</string>
@@ -51,8 +58,21 @@
     <string name="order_empty_title">No orders yet</string>
     <string name="order_empty_body">Reserve a surplus box from an open outlet to get your pickup QR code.</string>
     <string name="customer_home_body">Browse nearby surplus listings and manage your pickup QR codes here (next slice).</string>
-    <string name="restaurant_home_title">Restaurant Home</string>
-    <string name="restaurant_home_body">Manage your outlet, post surplus boxes, and scan customer QR codes here (next slice).</string>
+    <string name="restaurant_home_title">Your outlet</string>
+    <string name="restaurant_home_body">Scan a customer\'s pickup QR or enter their code to verify and confirm cash collection.</string>
+    <string name="restaurant_scan_qr">Scan QR</string>
+    <string name="restaurant_enter_code">Enter code</string>
+    <string name="restaurant_enter_code_title">Enter pickup code</string>
+    <string name="restaurant_enter_code_hint">Paste or type the QR token</string>
+    <string name="restaurant_verify_button">Verify</string>
+    <string name="restaurant_confirm_cash">Cash collected, confirm</string>
+    <string name="restaurant_confirm_success">Pickup confirmed and marked paid.</string>
+    <string name="restaurant_scan_prompt">Align the customer\'s LastCrumb QR code</string>
+    <string name="restaurant_label_item">Item</string>
+    <string name="restaurant_label_qty">Quantity</string>
+    <string name="restaurant_label_total">Cash total</string>
+    <string name="restaurant_label_deadline">Collect before</string>
+    <string name="cancel">Cancel</string>
     <string name="admin_home_title">Admin Home</string>
     <string name="admin_home_body">Review and approve pending restaurant outlets here (next slice).</string>
 </resources>

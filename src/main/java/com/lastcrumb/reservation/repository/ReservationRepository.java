@@ -1,7 +1,7 @@
 package com.lastcrumb.reservation.repository;
 
+import com.lastcrumb.reservation.entity.ExpiredReason;
 import com.lastcrumb.reservation.entity.Reservation;
-import com.lastcrumb.reservation.entity.ReservationStatus;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -12,14 +12,14 @@ import org.springframework.data.repository.query.Param;
 
 public interface ReservationRepository extends JpaRepository<Reservation, Long> {
 
-    record ExpiredCandidate(Long id, Long customerId, Long listingId, int qty) {
+    record ExpiredCandidate(Long id, Long customerId) {
     }
 
     @Query("""
             SELECT r
             FROM Reservation r
-            JOIN FETCH r.listing l
-            JOIN FETCH l.restaurant
+            JOIN FETCH r.customer
+            JOIN FETCH r.restaurant
             WHERE r.customer.id = :customerId
               AND r.idempotencyKey = :idempotencyKey
             """)
@@ -30,20 +30,52 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
     @Query("""
             SELECT r
             FROM Reservation r
-            JOIN FETCH r.listing l
-            JOIN FETCH l.restaurant
+            JOIN FETCH r.customer
+            JOIN FETCH r.restaurant
+            WHERE r.customer.id = :customerId
+              AND r.status IN (
+                  com.lastcrumb.reservation.entity.ReservationStatus.HELD,
+                  com.lastcrumb.reservation.entity.ReservationStatus.RESERVED
+              )
+            """)
+    Optional<Reservation> findActiveByCustomerIdWithDetails(@Param("customerId") Long customerId);
+
+    @Query("""
+            SELECT r
+            FROM Reservation r
+            JOIN FETCH r.customer
+            JOIN FETCH r.restaurant
+            WHERE r.customer.id = :customerId
+              AND r.status = com.lastcrumb.reservation.entity.ReservationStatus.HELD
+            """)
+    Optional<Reservation> findHeldByCustomerIdWithDetails(@Param("customerId") Long customerId);
+
+    @Query("""
+            SELECT r
+            FROM Reservation r
+            JOIN FETCH r.customer
+            JOIN FETCH r.restaurant
             WHERE r.customer.id = :customerId
             ORDER BY r.createdAt DESC
             """)
     List<Reservation> findByCustomerIdWithDetails(@Param("customerId") Long customerId);
 
-    boolean existsByListingIdAndStatus(Long listingId, ReservationStatus status);
+    @Query("""
+            SELECT COUNT(i) > 0
+            FROM ReservationItem i
+            JOIN i.reservation r
+            WHERE i.listing.id = :listingId
+              AND r.status IN (
+                  com.lastcrumb.reservation.entity.ReservationStatus.HELD,
+                  com.lastcrumb.reservation.entity.ReservationStatus.RESERVED
+              )
+            """)
+    boolean existsActiveByListingId(@Param("listingId") Long listingId);
 
     @Query("""
             SELECT r
             FROM Reservation r
-            JOIN FETCH r.listing l
-            JOIN FETCH l.restaurant rest
+            JOIN FETCH r.restaurant rest
             JOIN FETCH rest.owner
             WHERE r.qrToken = :qrToken
             """)
@@ -52,23 +84,70 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
     @Query("""
             SELECT r
             FROM Reservation r
-            JOIN FETCH r.listing
+            JOIN FETCH r.customer
+            JOIN FETCH r.restaurant
             WHERE r.id = :id
             """)
-    Optional<Reservation> findByIdWithListing(@Param("id") Long id);
+    Optional<Reservation> findByIdWithDetails(@Param("id") Long id);
 
     @Query("""
             SELECT new com.lastcrumb.reservation.repository.ReservationRepository$ExpiredCandidate(
-                r.id, r.customer.id, r.listing.id, r.qty
+                r.id, r.customer.id
+            )
+            FROM Reservation r
+            WHERE r.status = com.lastcrumb.reservation.entity.ReservationStatus.HELD
+              AND r.holdExpiresAt <= :now
+            """)
+    List<ExpiredCandidate> findExpiredHoldCandidates(@Param("now") Instant now);
+
+    @Query("""
+            SELECT new com.lastcrumb.reservation.repository.ReservationRepository$ExpiredCandidate(
+                r.id, r.customer.id
             )
             FROM Reservation r
             WHERE r.status = com.lastcrumb.reservation.entity.ReservationStatus.RESERVED
-              AND r.listing.pickupDeadline <= :now
+              AND EXISTS (
+                  SELECT 1
+                  FROM ReservationItem i
+                  WHERE i.reservation.id = r.id
+                    AND i.listing.pickupDeadline <= :now
+              )
             """)
     List<ExpiredCandidate> findExpiredCandidates(@Param("now") Instant now);
 
-    long countByCustomerIdAndStatusAndExpiredAtGreaterThanEqual(
-            Long customerId, ReservationStatus status, Instant since);
+    long countByCustomerIdAndStatusAndExpiredReasonAndExpiredAtGreaterThanEqual(
+            Long customerId,
+            com.lastcrumb.reservation.entity.ReservationStatus status,
+            ExpiredReason expiredReason,
+            Instant since);
+
+    @Query("""
+            SELECT r.expiredAt
+            FROM Reservation r
+            WHERE r.customer.id = :customerId
+              AND r.status = com.lastcrumb.reservation.entity.ReservationStatus.EXPIRED
+              AND r.expiredReason = :reason
+              AND r.expiredAt >= :since
+            ORDER BY r.expiredAt DESC
+            """)
+    List<Instant> findRecentExpiredAts(
+            @Param("customerId") Long customerId,
+            @Param("reason") ExpiredReason reason,
+            @Param("since") Instant since);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            UPDATE Reservation r
+            SET r.status = com.lastcrumb.reservation.entity.ReservationStatus.RESERVED,
+                r.qrToken = :qrToken
+            WHERE r.id = :id
+              AND r.status = com.lastcrumb.reservation.entity.ReservationStatus.HELD
+              AND r.holdExpiresAt > :now
+            """)
+    int markReservedIfHeld(
+            @Param("id") Long id,
+            @Param("qrToken") String qrToken,
+            @Param("now") Instant now);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
@@ -88,15 +167,31 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
                 r.paymentStatus = com.lastcrumb.reservation.entity.PaymentStatus.CANCELLED,
                 r.cancelledAt = :now
             WHERE r.id = :id
-              AND r.status = com.lastcrumb.reservation.entity.ReservationStatus.RESERVED
+              AND r.status IN (
+                  com.lastcrumb.reservation.entity.ReservationStatus.HELD,
+                  com.lastcrumb.reservation.entity.ReservationStatus.RESERVED
+              )
             """)
-    int markCancelledIfReserved(@Param("id") Long id, @Param("now") Instant now);
+    int markCancelledIfActive(@Param("id") Long id, @Param("now") Instant now);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
             UPDATE Reservation r
             SET r.status = com.lastcrumb.reservation.entity.ReservationStatus.EXPIRED,
                 r.paymentStatus = com.lastcrumb.reservation.entity.PaymentStatus.CANCELLED,
+                r.expiredReason = com.lastcrumb.reservation.entity.ExpiredReason.HOLD_TIMEOUT,
+                r.expiredAt = :now
+            WHERE r.id = :id
+              AND r.status = com.lastcrumb.reservation.entity.ReservationStatus.HELD
+            """)
+    int markExpiredIfHeld(@Param("id") Long id, @Param("now") Instant now);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            UPDATE Reservation r
+            SET r.status = com.lastcrumb.reservation.entity.ReservationStatus.EXPIRED,
+                r.paymentStatus = com.lastcrumb.reservation.entity.PaymentStatus.CANCELLED,
+                r.expiredReason = com.lastcrumb.reservation.entity.ExpiredReason.PICKUP_MISSED,
                 r.expiredAt = :now
             WHERE r.id = :id
               AND r.status = com.lastcrumb.reservation.entity.ReservationStatus.RESERVED

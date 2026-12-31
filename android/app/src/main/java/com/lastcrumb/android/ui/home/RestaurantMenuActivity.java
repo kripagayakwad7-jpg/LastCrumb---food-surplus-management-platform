@@ -10,11 +10,13 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import com.lastcrumb.android.R;
 import com.lastcrumb.android.data.model.AvailabilityStatus;
 import com.lastcrumb.android.data.network.ApiClient;
+import com.lastcrumb.android.data.repository.ReservationRepository;
 import com.lastcrumb.android.data.repository.RestaurantRepository;
 import com.lastcrumb.android.data.session.SessionManager;
 import com.lastcrumb.android.data.storage.KeystoreTokenStorage;
 import com.lastcrumb.android.data.storage.TokenStorage;
 import com.lastcrumb.android.databinding.ActivityRestaurantMenuBinding;
+import com.lastcrumb.android.ui.common.CartBarController;
 import com.lastcrumb.android.ui.detail.FoodDetailActivity;
 import com.lastcrumb.android.ui.navigation.RoleNavigator;
 
@@ -26,6 +28,7 @@ public class RestaurantMenuActivity extends AppCompatActivity {
     public static final String EXTRA_AVAILABILITY_STATUS = "extra_availability_status";
 
     private RestaurantMenuViewModel viewModel;
+    private CartBarController cartBarController;
     private long restaurantId = -1L;
 
     @Override
@@ -86,6 +89,10 @@ public class RestaurantMenuActivity extends AppCompatActivity {
         viewModel = new ViewModelProvider(
                 this, new RestaurantMenuViewModelFactory(repository)).get(RestaurantMenuViewModel.class);
 
+        ReservationRepository reservationRepo =
+                new ReservationRepository(ApiClient.createReservationApi(tokenStorage));
+        cartBarController = new CartBarController(this, reservationRepo, binding.cartBar.getRoot());
+
         viewModel.getUiState().observe(this, state -> {
             binding.progressBar.setVisibility(state.loading ? View.VISIBLE : View.GONE);
             binding.layoutEmpty.setVisibility(state.isEmpty() ? View.VISIBLE : View.GONE);
@@ -110,6 +117,25 @@ public class RestaurantMenuActivity extends AppCompatActivity {
         super.onResume();
         if (viewModel != null) {
             viewModel.loadMenu(restaurantId);
+        }
+        if (cartBarController != null) {
+            cartBarController.refresh();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (cartBarController != null) {
+            cartBarController.stop();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (cartBarController != null) {
+            cartBarController.stop();
         }
     }
 

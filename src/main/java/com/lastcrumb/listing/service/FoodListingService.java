@@ -12,7 +12,6 @@ import com.lastcrumb.listing.dto.ListingResponse;
 import com.lastcrumb.listing.dto.UpdateListingRequest;
 import com.lastcrumb.listing.entity.FoodListing;
 import com.lastcrumb.listing.repository.FoodListingRepository;
-import com.lastcrumb.reservation.entity.ReservationStatus;
 import com.lastcrumb.reservation.repository.ReservationRepository;
 import com.lastcrumb.restaurant.entity.Restaurant;
 import com.lastcrumb.restaurant.entity.RestaurantStatus;
@@ -118,10 +117,9 @@ public class FoodListingService {
         validateTimes(request.preparedAt(), request.pickupDeadline(), now);
 
         boolean deadlineChanged = !request.pickupDeadline().equals(existing.getPickupDeadline());
-        if (deadlineChanged
-                && reservationRepository.existsByListingIdAndStatus(listingId, ReservationStatus.RESERVED)) {
+        if (deadlineChanged && reservationRepository.existsActiveByListingId(listingId)) {
             throw new ConflictException(
-                    "Cannot change pickup deadline while active reservations exist");
+                    "Cannot change pickup deadline while active holds or reservations exist");
         }
 
         // Preserve reserved/sold count so later cancel or expiry never violates available_qty <= initial_qty.

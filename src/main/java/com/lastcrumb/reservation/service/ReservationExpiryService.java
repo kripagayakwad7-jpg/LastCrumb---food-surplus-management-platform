@@ -3,7 +3,10 @@ package com.lastcrumb.reservation.service;
 import com.lastcrumb.auth.repository.UserRepository;
 import com.lastcrumb.common.notification.Notifier;
 import com.lastcrumb.listing.repository.FoodListingRepository;
+import com.lastcrumb.reservation.entity.ExpiredReason;
+import com.lastcrumb.reservation.entity.ReservationItem;
 import com.lastcrumb.reservation.entity.ReservationStatus;
+import com.lastcrumb.reservation.repository.ReservationItemRepository;
 import com.lastcrumb.reservation.repository.ReservationRepository;
 import com.lastcrumb.reservation.repository.ReservationRepository.ExpiredCandidate;
 import java.time.Duration;
@@ -17,8 +20,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Single responsibility: expire overdue reservations, restore stock once (Decision 3),
- * and apply a 7-day temporary block after 3 misses within 30 days (Decision 2).
+ * Single responsibility: expire overdue multi-item checkout holds (no no-show penalty) and overdue
+ * placed reservations (counts toward the 3-in-30-day 7-day block), restoring stock once per item.
  */
 @Service
 public class ReservationExpiryService {
@@ -26,6 +29,7 @@ public class ReservationExpiryService {
     private static final Logger log = LoggerFactory.getLogger(ReservationExpiryService.class);
 
     private final ReservationRepository reservationRepository;
+    private final ReservationItemRepository reservationItemRepository;
     private final FoodListingRepository foodListingRepository;
     private final UserRepository userRepository;
     private final Notifier notifier;
@@ -38,6 +42,7 @@ public class ReservationExpiryService {
 
     public ReservationExpiryService(
             ReservationRepository reservationRepository,
+            ReservationItemRepository reservationItemRepository,
             FoodListingRepository foodListingRepository,
             UserRepository userRepository,
             Notifier notifier,
@@ -46,6 +51,7 @@ public class ReservationExpiryService {
             @Value("${lastcrumb.reservation.no-show-window-days:30}") long noShowWindowDays,
             @Value("${lastcrumb.reservation.no-show-block-days:7}") long noShowBlockDays) {
         this.reservationRepository = reservationRepository;
+        this.reservationItemRepository = reservationItemRepository;
         this.foodListingRepository = foodListingRepository;
         this.userRepository = userRepository;
         this.notifier = notifier;
@@ -60,15 +66,30 @@ public class ReservationExpiryService {
     @Scheduled(fixedDelayString = "${lastcrumb.reservation.expiry-check-interval-ms:60000}")
     public int expireOverdueReservations() {
         Instant now = Instant.now();
-        List<ExpiredCandidate> candidates = reservationRepository.findExpiredCandidates(now);
         int expiredCount = 0;
 
+        // 1. Expire unplaced HELD carts (no no-show penalty).
+        List<ExpiredCandidate> holdCandidates = reservationRepository.findExpiredHoldCandidates(now);
+        for (ExpiredCandidate candidate : holdCandidates) {
+            Boolean expired;
+            try {
+                expired = transactionTemplate.execute(status -> expireSingleHold(candidate, now));
+            } catch (Exception ex) {
+                log.error("Failed to expire hold id={}", candidate.id(), ex);
+                continue;
+            }
+            if (Boolean.TRUE.equals(expired)) {
+                expiredCount++;
+            }
+        }
+
+        // 2. Expire placed RESERVED orders whose earliest item deadline passed.
+        List<ExpiredCandidate> candidates = reservationRepository.findExpiredCandidates(now);
         for (ExpiredCandidate candidate : candidates) {
             Boolean blockedForNoShow;
             try {
                 blockedForNoShow = transactionTemplate.execute(status -> expireSingle(candidate, now));
             } catch (Exception ex) {
-                // One bad record must never stop the rest of the expiry batch.
                 log.error("Failed to expire reservation id={}", candidate.id(), ex);
                 continue;
             }
@@ -81,8 +102,16 @@ public class ReservationExpiryService {
         return expiredCount;
     }
 
+    private Boolean expireSingleHold(ExpiredCandidate candidate, Instant now) {
+        int updated = reservationRepository.markExpiredIfHeld(candidate.id(), now);
+        if (updated != 1) {
+            return Boolean.FALSE;
+        }
+        restoreAllItems(candidate.id());
+        return Boolean.TRUE;
+    }
+
     private void notifySafely(Long customerId, boolean blockedForNoShow) {
-        // Notify outside the DB transaction so external providers never hold locks or break the batch.
         String msg = blockedForNoShow
                 ? String.format(
                         "Your reservation expired. Because you missed %d pickups in %d days, "
@@ -96,27 +125,32 @@ public class ReservationExpiryService {
         }
     }
 
-    /**
-     * Returns null if another request already finalized the reservation; otherwise returns whether
-     * the customer crossed the no-show threshold and received a 7-day block.
-     */
     private Boolean expireSingle(ExpiredCandidate candidate, Instant now) {
         int updated = reservationRepository.markExpiredIfReserved(candidate.id(), now);
         if (updated != 1) {
             return null;
         }
 
-        // Decision 3: restore stock so available_qty reflects truly unsold food.
-        foodListingRepository.restoreStock(candidate.listingId(), candidate.qty());
+        restoreAllItems(candidate.id());
 
-        // Decision 2: count EXPIRED rows within the rolling 30-day window.
-        long recentMisses = reservationRepository.countByCustomerIdAndStatusAndExpiredAtGreaterThanEqual(
-                candidate.customerId(), ReservationStatus.EXPIRED, now.minus(noShowWindow));
+        long recentMisses = reservationRepository
+                .countByCustomerIdAndStatusAndExpiredReasonAndExpiredAtGreaterThanEqual(
+                        candidate.customerId(),
+                        ReservationStatus.EXPIRED,
+                        ExpiredReason.PICKUP_MISSED,
+                        now.minus(noShowWindow));
         if (recentMisses >= noShowThreshold) {
             userRepository.findById(candidate.customerId())
                     .ifPresent(user -> user.applyTemporaryBlock(now.plus(noShowBlockDuration)));
             return Boolean.TRUE;
         }
         return Boolean.FALSE;
+    }
+
+    private void restoreAllItems(Long reservationId) {
+        List<ReservationItem> items = reservationItemRepository.findByReservationIdWithListing(reservationId);
+        for (ReservationItem item : items) {
+            foodListingRepository.restoreStock(item.getListing().getId(), item.getQty());
+        }
     }
 }

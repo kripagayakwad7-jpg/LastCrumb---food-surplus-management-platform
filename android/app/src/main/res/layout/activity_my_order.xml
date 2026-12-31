@@ -133,8 +133,51 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- QR card -->
+            <!-- Hold countdown card (only while HELD) -->
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardHold"
+                style="@style/Widget.LastCrumb.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:padding="24dp">
+
+                    <TextView
+                        android:id="@+id/tvHoldTimer"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/lc_terracotta"
+                        android:textSize="36sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center"
+                        android:text="@string/order_held_subtitle"
+                        android:textAppearance="@style/TextAppearance.LastCrumb.BodyMuted" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnPlaceOrder"
+                        style="@style/Widget.LastCrumb.Button.Primary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="18dp"
+                        android:text="@string/order_place_button" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- QR card (only after order is placed) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardQr"
                 style="@style/Widget.LastCrumb.Card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

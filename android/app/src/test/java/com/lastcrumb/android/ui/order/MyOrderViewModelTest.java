@@ -28,18 +28,18 @@ public class MyOrderViewModelTest {
     public InstantTaskExecutorRule instantRule = new InstantTaskExecutorRule();
 
     @Test
-    public void prefersActiveReservedOrderOverRecentFinalOrders() {
+    public void prefersActiveHeldOrReservedOrderOverRecentFinalOrders() {
         ReservationRepository repo = mock(ReservationRepository.class);
         Reservation completed = new Reservation();
         completed.id = 1L;
         completed.status = ReservationStatus.COMPLETED;
-        Reservation active = new Reservation();
-        active.id = 2L;
-        active.status = ReservationStatus.RESERVED;
+        Reservation held = new Reservation();
+        held.id = 2L;
+        held.status = ReservationStatus.HELD;
 
         doAnswer(inv -> {
             ReservationRepository.ListCallback cb = inv.getArgument(0);
-            cb.onSuccess(List.of(completed, active));
+            cb.onSuccess(List.of(completed, held));
             return null;
         }).when(repo).loadMyReservations(any());
 
@@ -49,7 +49,7 @@ public class MyOrderViewModelTest {
         MyOrderViewModel.UiState state = vm.getUiState().getValue();
         assertNotNull(state);
         assertFalse(state.loading);
-        assertSame(active, state.reservation);
+        assertSame(held, state.reservation);
     }
 
     @Test
@@ -80,7 +80,42 @@ public class MyOrderViewModelTest {
     }
 
     @Test
-    public void cancelRefreshesOrderAndIgnoresNonReservedOrder() {
+    public void placeOrderTransitionsHeldToReservedWithQr() {
+        ReservationRepository repo = mock(ReservationRepository.class);
+        Reservation held = new Reservation();
+        held.id = 5L;
+        held.status = ReservationStatus.HELD;
+
+        Reservation reserved = new Reservation();
+        reserved.id = 5L;
+        reserved.status = ReservationStatus.RESERVED;
+        reserved.qrToken = "qr-real-123";
+
+        doAnswer(inv -> {
+            ReservationRepository.ListCallback cb = inv.getArgument(0);
+            cb.onSuccess(List.of(held));
+            return null;
+        }).when(repo).loadMyReservations(any());
+
+        doAnswer(inv -> {
+            ReservationRepository.ReserveCallback cb = inv.getArgument(0);
+            cb.onSuccess(reserved);
+            return null;
+        }).when(repo).placeActiveCart(any());
+
+        MyOrderViewModel vm = new MyOrderViewModel(repo);
+        vm.loadLatestOrder();
+        vm.placeCurrentOrder();
+
+        MyOrderViewModel.UiState state = vm.getUiState().getValue();
+        assertNotNull(state);
+        assertFalse(state.busyAction);
+        assertEquals(ReservationStatus.RESERVED, state.reservation.status);
+        assertEquals("qr-real-123", state.reservation.qrToken);
+    }
+
+    @Test
+    public void cancelRefreshesOrderAndIgnoresNonActiveOrder() {
         ReservationRepository repo = mock(ReservationRepository.class);
         Reservation active = new Reservation();
         active.id = 9L;
@@ -109,7 +144,7 @@ public class MyOrderViewModelTest {
         vm.cancelCurrentOrder();
         assertEquals(2, loadCount.get());
         assertEquals(ReservationStatus.CANCELLED, vm.getUiState().getValue().reservation.status);
-        assertFalse(vm.getUiState().getValue().cancelling);
+        assertFalse(vm.getUiState().getValue().busyAction);
 
         // Calling cancel again on CANCELLED should be ignored.
         vm.cancelCurrentOrder();

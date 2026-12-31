@@ -44,6 +44,14 @@ public class ReservationController {
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
+    @PostMapping("/{id}/place")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ResponseEntity<ReservationResponse> placeOrder(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long id) {
+        return ResponseEntity.ok(reservationService.placeOrder(CurrentUser.userId(jwt), id));
+    }
+
     @GetMapping("/mine")
     @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<List<ReservationResponse>> getMyReservations(@AuthenticationPrincipal Jwt jwt) {
